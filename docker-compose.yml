@@ -1,0 +1,26 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    container_name: defesa-app-1
+    volumes:
+      - ./data:/app/data
+    environment:
+      - NODE_ENV=production
+      - PORT=3333
+      # Credenciais do primeiro admin do /admin. Defina antes do primeiro deploy
+      # (ex.: crie um arquivo .env ao lado deste compose com essas variaveis).
+      # Se ADMIN_PASSWORD nao for definida, uma senha aleatoria e gerada e
+      # impressa uma unica vez no log do container (docker compose logs app).
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+    networks:
+      - defesa-net
+      - caddy-net
+
+networks:
+  defesa-net:
+    driver: bridge
+  caddy-net:
+    external: true
+    name: diadesalao_diadesalao-network

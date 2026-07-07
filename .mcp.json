@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "hostinger-mcp": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "hostinger-api-mcp@latest"
+      ],
+      "env": {
+        "API_TOKEN": "B3mC1ooGEweBGqn58X7N4VKbX9Jsji64gtOCumo19426aff2"
+      }
+    }
+  }
+}
