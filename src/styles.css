@@ -650,6 +650,25 @@ button {
   display: contents;
 }
 
+.message a.message-location {
+  align-items: center;
+  background: #f7f9fc;
+  border: 1px solid #dde3ea;
+  border-radius: 8px;
+  color: #17202a;
+  display: flex;
+  font-size: 0.8rem;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 8px 10px;
+  text-decoration: none;
+  width: fit-content;
+}
+
+.message a.message-location:hover {
+  border-color: #9bb3c7;
+}
+
 .triage-actions {
   border-top: 1px solid #e6ecef;
   display: flex;
@@ -1380,6 +1399,107 @@ button {
 .inmet-alert p,
 .muted-text {
   margin: 0;
+}
+
+.notices-panel {
+  gap: 14px;
+}
+
+.notice-form {
+  display: grid;
+  gap: 8px;
+}
+
+.notice-form input,
+.notice-form textarea,
+.notice-form select {
+  border: 1px solid #cbd5dd;
+  border-radius: 6px;
+  font: inherit;
+  padding: 8px 10px;
+  width: 100%;
+}
+
+.notice-form textarea {
+  resize: vertical;
+}
+
+.notice-form-actions {
+  align-items: center;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.notice-form-actions select {
+  width: auto;
+}
+
+.notice-form-actions .primary-action {
+  min-height: 40px;
+}
+
+.notice-list {
+  display: grid;
+  gap: 10px;
+}
+
+.notice-item {
+  align-items: flex-start;
+  background: #fff;
+  border: 1px solid #e2e8ec;
+  border-left: 6px solid #15803d;
+  border-radius: 8px;
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  padding: 12px;
+}
+
+.notice-item.moderado {
+  border-left-color: #b45309;
+}
+
+.notice-item.alto {
+  border-left-color: #b91c1c;
+}
+
+.notice-item.critico {
+  border-left-color: #7f1d1d;
+}
+
+.notice-item.inactive {
+  opacity: 0.55;
+}
+
+.notice-item div:first-child {
+  display: grid;
+  gap: 4px;
+}
+
+.notice-item span {
+  color: #65727d;
+  font-size: 0.74rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.notice-item p {
+  margin: 0;
+}
+
+.notice-item-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.notice-item-actions .icon-action {
+  background: #f1f4f6;
+  border-radius: 6px;
+  color: #33424d;
+  min-height: 32px;
+  padding: 0 8px;
 }
 
 .weather-chart {

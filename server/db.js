@@ -83,6 +83,20 @@ export async function initializeDatabase() {
   `);
 
   await run("ALTER TABLE messages ADD COLUMN image_url TEXT").catch(() => {});
+  await run("ALTER TABLE messages ADD COLUMN latitude REAL").catch(() => {});
+  await run("ALTER TABLE messages ADD COLUMN longitude REAL").catch(() => {});
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS notices (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      level TEXT NOT NULL DEFAULT 'moderado',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
 
   const count = await get("SELECT COUNT(*) as total FROM incidents");
   if (count.total > 0) {

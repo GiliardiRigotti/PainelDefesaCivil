@@ -224,6 +224,109 @@ app.post("/api/auth/change-password", requireAdminAuth, async (request, response
   }
 });
 
+const NOTICE_LEVELS = ["baixo", "moderado", "alto", "critico"];
+
+function mapNotice(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    message: row.message,
+    level: row.level,
+    active: !!row.active,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+app.get("/api/notices", async (_request, response, next) => {
+  try {
+    const rows = await all("SELECT * FROM notices WHERE active = 1 ORDER BY created_at DESC");
+    response.json(rows.map(mapNotice));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/notices/all", requireAdminAuth, async (_request, response, next) => {
+  try {
+    const rows = await all("SELECT * FROM notices ORDER BY created_at DESC");
+    response.json(rows.map(mapNotice));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/notices", requireAdminAuth, async (request, response, next) => {
+  try {
+    const { title, message, level = "moderado" } = request.body;
+
+    if (!title || !message) {
+      response.status(400).json({ error: "Titulo e mensagem sao obrigatorios." });
+      return;
+    }
+
+    if (String(title).length > 140 || String(message).length > 1000) {
+      response.status(400).json({ error: "Campos excedem o tamanho permitido." });
+      return;
+    }
+
+    if (!NOTICE_LEVELS.includes(level)) {
+      response.status(400).json({ error: "Nivel invalido." });
+      return;
+    }
+
+    const result = await run(
+      "INSERT INTO notices (title, message, level) VALUES (?, ?, ?)",
+      [title, message, level]
+    );
+    const notice = await get("SELECT * FROM notices WHERE id = ?", [result.id]);
+    response.status(201).json(mapNotice(notice));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.patch("/api/notices/:id", requireIntId, requireAdminAuth, async (request, response, next) => {
+  try {
+    const current = await get("SELECT * FROM notices WHERE id = ?", [request.params.id]);
+    if (!current) {
+      response.status(404).json({ error: "Aviso nao encontrado." });
+      return;
+    }
+
+    if (request.body.level !== undefined && !NOTICE_LEVELS.includes(request.body.level)) {
+      response.status(400).json({ error: "Nivel invalido." });
+      return;
+    }
+
+    const next_ = {
+      title: request.body.title ?? current.title,
+      message: request.body.message ?? current.message,
+      level: request.body.level ?? current.level,
+      active: request.body.active !== undefined ? (request.body.active ? 1 : 0) : current.active
+    };
+
+    await run(
+      "UPDATE notices SET title = ?, message = ?, level = ?, active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+      [next_.title, next_.message, next_.level, next_.active, request.params.id]
+    );
+
+    const updated = await get("SELECT * FROM notices WHERE id = ?", [request.params.id]);
+    response.json(mapNotice(updated));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.delete("/api/notices/:id", requireIntId, requireAdminAuth, async (request, response, next) => {
+  try {
+    await run("DELETE FROM notices WHERE id = ?", [request.params.id]);
+    response.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
 function sum(values) {
   return values.reduce((total, value) => total + (Number(value) || 0), 0);
 }
@@ -674,7 +777,7 @@ app.get("/api/incidents", requireAdminAuth, async (_request, response, next) => 
 app.get("/api/incidents/:id/messages", requireIntId, async (request, response, next) => {
   try {
     const rows = await all(
-      "SELECT id, incident_id as incidentId, sender, text, image_url as imageUrl, created_at as createdAt FROM messages WHERE incident_id = ? ORDER BY id ASC",
+      "SELECT id, incident_id as incidentId, sender, text, image_url as imageUrl, latitude, longitude, created_at as createdAt FROM messages WHERE incident_id = ? ORDER BY id ASC",
       [request.params.id]
     );
     response.json(rows);
@@ -745,27 +848,40 @@ app.post("/api/incidents", panicLimiter, async (request, response, next) => {
 
 app.post("/api/incidents/:id/messages", requireIntId, messageLimiter, async (request, response, next) => {
   try {
-    const { sender = "operador", text } = request.body;
-    if (!text) {
+    const { sender = "operador", text, latitude, longitude } = request.body;
+    const hasLocation = Number.isFinite(Number(latitude)) && Number.isFinite(Number(longitude));
+
+    if (!text && !hasLocation) {
       response.status(400).json({ error: "Mensagem obrigatoria." });
       return;
     }
 
-    if (String(text).length > 2000) {
+    if (text && String(text).length > 2000) {
       response.status(400).json({ error: "Mensagem muito longa." });
+      return;
+    }
+
+    if (hasLocation && (Math.abs(Number(latitude)) > 90 || Math.abs(Number(longitude)) > 180)) {
+      response.status(400).json({ error: "Localizacao invalida." });
       return;
     }
 
     const safeSender = ["cidadao", "operador"].includes(sender) ? sender : "operador";
 
     const result = await run(
-      "INSERT INTO messages (incident_id, sender, text) VALUES (?, ?, ?)",
-      [request.params.id, safeSender, text]
+      "INSERT INTO messages (incident_id, sender, text, latitude, longitude) VALUES (?, ?, ?, ?, ?)",
+      [
+        request.params.id,
+        safeSender,
+        text || (hasLocation ? "Localizacao compartilhada" : ""),
+        hasLocation ? Number(latitude) : null,
+        hasLocation ? Number(longitude) : null,
+      ]
     );
     await run("UPDATE incidents SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", [request.params.id]);
 
     const message = await get(
-      "SELECT id, incident_id as incidentId, sender, text, image_url as imageUrl, created_at as createdAt FROM messages WHERE id = ?",
+      "SELECT id, incident_id as incidentId, sender, text, image_url as imageUrl, latitude, longitude, created_at as createdAt FROM messages WHERE id = ?",
       [result.id]
     );
     io.to(`incident:${request.params.id}`).emit("message:created", message);
@@ -836,7 +952,7 @@ app.post("/api/incidents/:id/messages/image", requireIntId, messageLimiter, uplo
     await run("UPDATE incidents SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", [request.params.id]);
 
     const message = await get(
-      "SELECT id, incident_id as incidentId, sender, text, image_url as imageUrl, created_at as createdAt FROM messages WHERE id = ?",
+      "SELECT id, incident_id as incidentId, sender, text, image_url as imageUrl, latitude, longitude, created_at as createdAt FROM messages WHERE id = ?",
       [result.id]
     );
     io.to(`incident:${request.params.id}`).emit("message:created", message);

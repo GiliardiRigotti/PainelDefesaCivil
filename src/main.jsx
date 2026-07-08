@@ -6,18 +6,22 @@ import {
   Clock3,
   CloudRain,
   Columns3,
+  Eye,
+  EyeOff,
   Headset,
   ImagePlus,
   LayoutDashboard,
   LogOut,
   MapPin,
+  Megaphone,
   MessageSquareText,
   Radio,
   RefreshCw,
   Send,
   ShieldAlert,
   Siren,
-  Thermometer
+  Thermometer,
+  Trash2
 } from "lucide-react";
 import { io } from "socket.io-client";
 import "./styles.css";
@@ -86,6 +90,10 @@ const pages = {
   climate: {
     eyebrow: "Risco hidrometeorologico",
     title: "Monitoramento climatico"
+  },
+  avisos: {
+    eyebrow: "Comunicacao oficial",
+    title: "Avisos da Defesa Civil"
   }
 };
 
@@ -253,6 +261,13 @@ function SideMenu({ activePage, onNavigate, triageCount, openCount, onSimulatePa
             <CloudRain size={20} />
             <span>Clima</span>
             <em>6</em>
+          </button>
+          <button
+            className={activePage === "avisos" ? "active" : ""}
+            onClick={() => onNavigate("avisos")}
+          >
+            <Megaphone size={20} />
+            <span>Avisos</span>
           </button>
         </nav>
       </div>
@@ -538,7 +553,18 @@ function ChatTriage({ incident, messages, onSend, onConfirm, onCloseAsNotEmergen
                 <img src={message.imageUrl} alt="Foto" className="message-image" />
               </a>
             )}
-            {message.text && <p>{message.text}</p>}
+            {message.text && message.text !== "Localizacao compartilhada" && <p>{message.text}</p>}
+            {message.latitude != null && message.longitude != null && (
+              <a
+                className="message-location"
+                href={`https://www.google.com/maps?q=${message.latitude},${message.longitude}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <MapPin size={14} />
+                Localizacao compartilhada ({message.latitude.toFixed(5)}, {message.longitude.toFixed(5)})
+              </a>
+            )}
           </div>
         ))}
       </div>
@@ -652,7 +678,7 @@ function Kanban({ incidents, onMove }) {
   );
 }
 
-function ClimateMonitoring() {
+function WeatherAnalysisPanel() {
   const [weather, setWeather] = useState(null);
   const [loading, setLoading] = useState(true);
   const [weatherError, setWeatherError] = useState("");
@@ -963,6 +989,168 @@ function ClimateMonitoring() {
   );
 }
 
+const noticeLevelLabels = {
+  baixo: "Baixo",
+  moderado: "Moderado",
+  alto: "Alto",
+  critico: "Critico"
+};
+
+function NoticesPanel() {
+  const [notices, setNotices] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [title, setTitle] = useState("");
+  const [message, setMessage] = useState("");
+  const [level, setLevel] = useState("moderado");
+  const [submitting, setSubmitting] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+
+  async function loadNotices() {
+    setLoading(true);
+    setError("");
+
+    try {
+      const data = await request("/api/notices/all");
+      setNotices(data);
+    } catch {
+      setError("Nao foi possivel carregar os avisos.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadNotices();
+  }, []);
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (!title.trim() || !message.trim() || submitting) return;
+
+    setSubmitting(true);
+    try {
+      await request("/api/notices", {
+        method: "POST",
+        body: JSON.stringify({ title: title.trim(), message: message.trim(), level })
+      });
+      setTitle("");
+      setMessage("");
+      setLevel("moderado");
+      await loadNotices();
+    } catch {
+      setError("Nao foi possivel publicar o aviso.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleToggleActive(notice) {
+    setBusyId(notice.id);
+    try {
+      await request(`/api/notices/${notice.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ active: !notice.active })
+      });
+      await loadNotices();
+    } catch {
+      setError("Nao foi possivel atualizar o aviso.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDelete(notice) {
+    if (!window.confirm(`Excluir o aviso "${notice.title}"?`)) return;
+
+    setBusyId(notice.id);
+    try {
+      await request(`/api/notices/${notice.id}`, { method: "DELETE" });
+      await loadNotices();
+    } catch {
+      setError("Nao foi possivel excluir o aviso.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <section className="analysis-card notices-panel">
+      <header>
+        <h3>Avisos da Defesa Civil</h3>
+        <span>Exibidos no app BC Digital</span>
+      </header>
+
+      {error && <div className="inline-warning">{error}</div>}
+
+      <form className="notice-form" onSubmit={handleSubmit}>
+        <input
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="Titulo do aviso"
+          maxLength={140}
+          required
+        />
+        <textarea
+          value={message}
+          onChange={(event) => setMessage(event.target.value)}
+          placeholder="Mensagem para os cidadaos..."
+          maxLength={1000}
+          rows={3}
+          required
+        />
+        <div className="notice-form-actions">
+          <select value={level} onChange={(event) => setLevel(event.target.value)}>
+            {Object.entries(noticeLevelLabels).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+          <button className="primary-action" type="submit" disabled={submitting}>
+            <Megaphone size={16} />
+            {submitting ? "Publicando..." : "Publicar aviso"}
+          </button>
+        </div>
+      </form>
+
+      {loading ? (
+        <p className="muted-text">Carregando avisos...</p>
+      ) : notices.length ? (
+        <div className="notice-list">
+          {notices.map((notice) => (
+            <article className={`notice-item ${notice.level} ${notice.active ? "" : "inactive"}`} key={notice.id}>
+              <div>
+                <span>{noticeLevelLabels[notice.level]} {!notice.active && "· inativo"}</span>
+                <strong>{notice.title}</strong>
+                <p>{notice.message}</p>
+              </div>
+              <div className="notice-item-actions">
+                <button
+                  className="icon-action"
+                  onClick={() => handleToggleActive(notice)}
+                  disabled={busyId === notice.id}
+                  title={notice.active ? "Desativar" : "Ativar"}
+                >
+                  {notice.active ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+                <button
+                  className="icon-action"
+                  onClick={() => handleDelete(notice)}
+                  disabled={busyId === notice.id}
+                  title="Excluir"
+                >
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <p className="muted-text">Nenhum aviso cadastrado ainda.</p>
+      )}
+    </section>
+  );
+}
+
 function Dashboard({ username, onSessionExpired }) {
   const [incidents, setIncidents] = useState([]);
   const [messages, setMessages] = useState([]);
@@ -1176,7 +1364,7 @@ function Dashboard({ username, onSessionExpired }) {
 
         {error && <div className="error-banner">{error}</div>}
 
-        {activePage !== "climate" && activePage !== "dashboard" && (
+        {activePage !== "climate" && activePage !== "dashboard" && activePage !== "avisos" && (
           <section className="stats-row">
             <Stat icon={MessageSquareText} label="em triagem" value={triageIncidents.length} tone="amber" />
             <Stat icon={Siren} label="criticos" value={criticalCount} tone="red" />
@@ -1202,8 +1390,10 @@ function Dashboard({ username, onSessionExpired }) {
           </div>
         ) : activePage === "kanban" ? (
           <Kanban incidents={openIncidents} onMove={handleMove} />
+        ) : activePage === "avisos" ? (
+          <NoticesPanel />
         ) : (
-          <ClimateMonitoring />
+          <WeatherAnalysisPanel />
         )}
       </section>
     </main>
