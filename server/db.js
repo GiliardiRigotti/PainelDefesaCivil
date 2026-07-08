@@ -298,10 +298,177 @@ export async function initializeDatabase() {
     )
   `);
 
+  await run(`
+    CREATE TABLE IF NOT EXISTS occurrence_categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      description TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS occurrence_types (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      category TEXT,
+      subtype TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS responsible_agencies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      is_external INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS keyword_weights (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      term TEXT NOT NULL,
+      category TEXT NOT NULL,
+      occurrence TEXT NOT NULL,
+      risk TEXT NOT NULL,
+      weight INTEGER NOT NULL,
+      primary_agency TEXT,
+      support_agencies TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(term, category, occurrence)
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS incident_classifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      incident_id INTEGER NOT NULL UNIQUE,
+      input_text TEXT NOT NULL,
+      suggested_payload TEXT NOT NULL,
+      final_payload TEXT,
+      status TEXT NOT NULL DEFAULT 'suggested',
+      corrected_by TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (incident_id) REFERENCES incidents(id)
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS incident_classification_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      incident_id INTEGER NOT NULL,
+      classification_id INTEGER,
+      action TEXT NOT NULL,
+      previous_payload TEXT,
+      next_payload TEXT,
+      changed_by TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (incident_id) REFERENCES incidents(id),
+      FOREIGN KEY (classification_id) REFERENCES incident_classifications(id)
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS climate_occurrences (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      protocol_number TEXT NOT NULL UNIQUE,
+      source_channel TEXT NOT NULL DEFAULT 'citizen_app',
+      citizen_id TEXT,
+      citizen_name TEXT,
+      citizen_phone TEXT,
+      citizen_email TEXT,
+      is_anonymous_publicly INTEGER NOT NULL DEFAULT 0,
+      description TEXT NOT NULL,
+      citizen_selected_type TEXT,
+      auto_category TEXT,
+      auto_occurrence_type TEXT,
+      final_category TEXT,
+      final_occurrence_type TEXT,
+      risk_level TEXT,
+      perceived_urgency TEXT,
+      responsible_agency TEXT,
+      support_agencies TEXT,
+      status TEXT NOT NULL DEFAULT 'Aguardando triagem',
+      address TEXT,
+      neighborhood TEXT,
+      reference_point TEXT,
+      latitude REAL,
+      longitude REAL,
+      photos TEXT,
+      attachments TEXT,
+      keywords_detected TEXT,
+      classification_score INTEGER DEFAULT 0,
+      classification_justification TEXT,
+      is_emergency INTEGER NOT NULL DEFAULT 0,
+      is_duplicate INTEGER NOT NULL DEFAULT 0,
+      duplicate_of_id INTEGER,
+      assigned_to TEXT,
+      internal_notes TEXT,
+      public_notes TEXT,
+      rejection_reason TEXT,
+      affected_radius_m INTEGER,
+      approved_by TEXT,
+      approved_at TEXT,
+      updated_by TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      resolved_at TEXT,
+      FOREIGN KEY (duplicate_of_id) REFERENCES climate_occurrences(id)
+    )
+  `);
+
+  await run("ALTER TABLE climate_occurrences ADD COLUMN rejection_reason TEXT").catch(() => {});
+  await run("ALTER TABLE climate_occurrences ADD COLUMN affected_radius_m INTEGER").catch(() => {});
+  await run("ALTER TABLE climate_occurrences ADD COLUMN approved_by TEXT").catch(() => {});
+  await run("ALTER TABLE climate_occurrences ADD COLUMN approved_at TEXT").catch(() => {});
+  await run("ALTER TABLE climate_occurrences ADD COLUMN updated_by TEXT").catch(() => {});
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS climate_occurrence_status_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      occurrence_id INTEGER NOT NULL,
+      previous_status TEXT,
+      new_status TEXT NOT NULL,
+      changed_by TEXT,
+      note TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (occurrence_id) REFERENCES climate_occurrences(id)
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS climate_occurrence_photos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      occurrence_id INTEGER NOT NULL,
+      file_url TEXT NOT NULL,
+      thumbnail_url TEXT,
+      original_filename TEXT,
+      mime_type TEXT,
+      size INTEGER,
+      uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (occurrence_id) REFERENCES climate_occurrences(id)
+    )
+  `);
+
   await run("CREATE INDEX IF NOT EXISTS idx_environmental_observations_type_time ON environmental_observations(observation_type, observed_at)");
   await run("CREATE INDEX IF NOT EXISTS idx_weather_forecasts_city_date ON weather_forecasts(city, forecast_date)");
   await run("CREATE INDEX IF NOT EXISTS idx_official_warnings_status_dates ON official_warnings(status, starts_at, ends_at)");
   await run("CREATE INDEX IF NOT EXISTS idx_data_import_jobs_provider_started ON data_import_jobs(provider, started_at)");
+  await run("CREATE INDEX IF NOT EXISTS idx_incident_classification_history_incident ON incident_classification_history(incident_id, created_at)");
+  await run("CREATE INDEX IF NOT EXISTS idx_climate_occurrences_status_created ON climate_occurrences(status, created_at)");
+  await run("CREATE INDEX IF NOT EXISTS idx_climate_occurrences_risk ON climate_occurrences(risk_level)");
+  await run("CREATE INDEX IF NOT EXISTS idx_climate_occurrences_location ON climate_occurrences(latitude, longitude)");
 
   const count = await get("SELECT COUNT(*) as total FROM incidents");
   if (count.total > 0) {

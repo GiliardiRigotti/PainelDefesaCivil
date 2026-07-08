@@ -5,6 +5,8 @@ import {
   Clock3,
   CloudRain,
   Columns3,
+  Crosshair,
+  ExternalLink,
   Eye,
   EyeOff,
   Headset,
@@ -20,15 +22,18 @@ import {
   ShieldAlert,
   Siren,
   Thermometer,
-  Trash2
+  Trash2,
+  X,
 } from "lucide-react";
+import L from "leaflet";
 import { io } from "socket.io-client";
+import "leaflet/dist/leaflet.css";
 import "./styles.css";
 
 const socket = io({ autoConnect: false, withCredentials: true });
 
 const statusLabels = {
-  triage: "Triagem",
+  triage: "Botão de pânico",
   open: "Aberta",
   dispatched: "Equipe acionada",
   in_progress: "Em atendimento",
@@ -48,12 +53,98 @@ const priorityLabels = {
   media: "Media"
 };
 
+const riskToPriority = {
+  Critico: "critica",
+  Alto: "alta",
+  Medio: "media",
+  Baixo: "media"
+};
+
 const assignedTeamOptions = [
   "Defesa Civil",
   "Guarda Municipal",
   "Bombeiros",
   "Policia Militar"
 ];
+
+const riskFilterOptions = [
+  { value: "", label: "Todos" },
+  { value: "Baixo", label: "Baixo" },
+  { value: "Medio", label: "Médio" },
+  { value: "Alto", label: "Alto" },
+  { value: "Critico", label: "Crítico" }
+];
+
+const balnearioCamboriuMapCenter = [-26.9906, -48.6354];
+const mapTileUrl = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+const mapTileAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const riskPinSvg = `
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 32" aria-hidden="true" focusable="false">
+    <path d="M12 2C7.03 2 3 6.03 3 11c0 6.29 9 19 9 19s9-12.71 9-19c0-4.97-4.03-9-9-9Zm0 12.2A3.2 3.2 0 1 1 12 7.8a3.2 3.2 0 0 1 0 6.4Z" fill="currentColor" />
+  </svg>
+`;
+
+function parseCoordinates(item) {
+  const latitude = Number(item.latitude);
+  const longitude = Number(item.longitude);
+
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    return null;
+  }
+
+  return [latitude, longitude];
+}
+
+function createRiskPinIcon(riskLevel, status) {
+  const isPending = isPendingTriageStatus(status);
+  return L.divIcon({
+    className: `risk-map-pin risk-map-pin-${String(riskLevel || "").toLowerCase()} ${isPending ? "risk-map-pin-pending" : ""}`,
+    html: riskPinSvg,
+    iconSize: [28, 36],
+    iconAnchor: [14, 35],
+    popupAnchor: [0, -30]
+  });
+}
+
+function riskMapColor(riskLevel) {
+  const normalized = String(riskLevel || "").toLowerCase();
+  if (normalized === "baixo") return "#0f766e";
+  if (normalized === "medio") return "#d97706";
+  if (normalized === "alto") return "#dc2626";
+  if (normalized === "critico") return "#7f1d1d";
+  return "#2563eb";
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function renderOccurrencePopup(item) {
+  const title = item.finalOccurrenceType || item.autoOccurrenceType || item.occurrence_type || item.category || "Area de risco";
+  const risk = item.riskLevel || item.risk_level || "n/i";
+  const operatorNote = item.publicNotes || item.operator_note || "";
+
+  return `
+    <article class="map-popup-card">
+      <span class="risk-chip ${String(risk).toLowerCase()}">${escapeHtml(risk)}</span>
+      <strong>${escapeHtml(title)}</strong>
+      ${operatorNote ? `<p>${escapeHtml(operatorNote)}</p>` : ""}
+    </article>
+  `;
+}
+
+function isPendingTriageStatus(status) {
+  return ["Pendente de triagem", "Recebida", "Aguardando triagem", "Em triagem"].includes(status);
+}
+
+function isPublishedMapStatus(status) {
+  return ["Aprovada", "Em atendimento", "Resolvida"].includes(status);
+}
 
 function parseAssignedTeams(value) {
   return String(value || "")
@@ -93,12 +184,16 @@ const pages = {
     title: "Painel geral"
   },
   triage: {
-    eyebrow: "Defesa Civil - El Nino",
-    title: "Triagem de chamados"
+    eyebrow: "Defesa Civil - Botão de pânico",
+    title: "Botão de pânico"
   },
   kanban: {
     eyebrow: "Operacao de campo",
     title: "Kanban de emergencias"
+  },
+  occurrenceMap: {
+    eyebrow: "Georreferenciamento",
+    title: "Mapa de areas de risco"
   },
   climate: {
     eyebrow: "Risco hidrometeorologico",
@@ -150,7 +245,10 @@ async function request(path, options) {
 
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const error = new Error(body?.error || "Falha ao comunicar com a API.");
+    const fallbackMessage = response.status === 401
+      ? "Sessao expirada. Entre novamente no painel."
+      : "Falha ao comunicar com a API.";
+    const error = new Error(body?.error || fallbackMessage);
     error.status = response.status;
     throw error;
   }
@@ -256,7 +354,7 @@ function SideMenu({ activePage, onNavigate, triageCount, openCount, username, on
             onClick={() => onNavigate("triage")}
           >
             <Headset size={20} />
-            <span>Triagem</span>
+            <span>Botão de pânico</span>
             <em>{triageCount}</em>
           </button>
           <button
@@ -274,6 +372,13 @@ function SideMenu({ activePage, onNavigate, triageCount, openCount, username, on
             <CloudRain size={20} />
             <span>Clima</span>
             <em>6</em>
+          </button>
+          <button
+            className={activePage === "occurrenceMap" ? "active" : ""}
+            onClick={() => onNavigate("occurrenceMap")}
+          >
+            <MapPin size={20} />
+            <span>Mapa de risco</span>
           </button>
           <button
             className={activePage === "avisos" ? "active" : ""}
@@ -489,6 +594,11 @@ function ChatTriage({ incident, messages, onSend, onConfirm, onCloseAsNotEmergen
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
   const [showConfirmForm, setShowConfirmForm] = useState(false);
+  const [classification, setClassification] = useState(null);
+  const [loadingClassification, setLoadingClassification] = useState(false);
+  const [category, setCategory] = useState("");
+  const [occurrence, setOccurrence] = useState("");
+  const [subtype, setSubtype] = useState("");
   const [riskLevel, setRiskLevel] = useState(incident?.priority || "alta");
   const [assignedTeams, setAssignedTeams] = useState(parseAssignedTeams(incident?.assignedTeam || "Defesa Civil"));
   const [description, setDescription] = useState("");
@@ -498,8 +608,46 @@ function ChatTriage({ incident, messages, onSend, onConfirm, onCloseAsNotEmergen
     setShowConfirmForm(false);
     setRiskLevel(incident?.priority || "alta");
     setAssignedTeams(parseAssignedTeams(incident?.assignedTeam || "Defesa Civil"));
+    setCategory("");
+    setOccurrence("");
+    setSubtype("");
     setDescription("");
   }, [incident?.id, incident?.priority, incident?.assignedTeam]);
+
+  useEffect(() => {
+    if (!incident) {
+      setClassification(null);
+      return;
+    }
+
+    const text = [
+      incident.citizenName,
+      incident.address,
+      incident.emergencyType,
+      incident.notes,
+      ...messages.map((message) => message.text),
+    ].filter(Boolean).join(". ");
+
+    setLoadingClassification(true);
+    request(`/api/incidents/${incident.id}/reclassify`, {
+      method: "POST",
+      body: JSON.stringify({ text })
+    })
+      .then((data) => {
+        const suggested = data?.suggested || data;
+        setClassification(data);
+        setCategory(suggested.categoria || "");
+        setOccurrence(suggested.ocorrencia || "");
+        setSubtype(suggested.subtipo || "");
+        setRiskLevel(riskToPriority[suggested.risco] || suggested.prioridade || incident.priority || "alta");
+        setAssignedTeams(parseAssignedTeams([
+          suggested.responsavel_principal,
+          ...(suggested.orgaos_apoio || []),
+        ].join(", ")));
+      })
+      .catch(() => setClassification(null))
+      .finally(() => setLoadingClassification(false));
+  }, [incident?.id, messages]);
 
   function handleImageSelect(event) {
     const file = event.target.files[0];
@@ -529,7 +677,22 @@ function ChatTriage({ incident, messages, onSend, onConfirm, onCloseAsNotEmergen
     event.preventDefault();
     const trimmedDescription = description.trim();
     if (!trimmedDescription || !assignedTeams.length) return;
-    onConfirm({ priority: riskLevel, assignedTeam: assignedTeams.join(", "), description: trimmedDescription });
+    onConfirm({
+      priority: riskLevel,
+      assignedTeam: assignedTeams.join(", "),
+      description: trimmedDescription,
+      finalClassification: {
+        categoria: category,
+        ocorrencia: occurrence,
+        subtipo: subtype,
+        risco: priorityLabels[riskLevel] || riskLevel,
+        prioridade: riskLevel,
+        responsavel_principal: assignedTeams[0],
+        orgaos_apoio: assignedTeams.slice(1),
+        descricao: trimmedDescription,
+        suggested: classification?.suggested || classification || null,
+      }
+    });
   }
 
   function toggleAssignedTeam(team) {
@@ -545,7 +708,7 @@ function ChatTriage({ incident, messages, onSend, onConfirm, onCloseAsNotEmergen
     return (
       <section className="chat-panel empty-state">
         <ShieldAlert size={42} />
-        <h2>Nenhum acionamento em triagem</h2>
+        <h2>Nenhum acionamento no botão de pânico</h2>
         <p>Quando o botao de panico for acionado no BC Digital, o chamado aparece aqui com GPS, dados do cidadao e chat de emergencia.</p>
       </section>
     );
@@ -626,7 +789,7 @@ function ChatTriage({ incident, messages, onSend, onConfirm, onCloseAsNotEmergen
         <input
           value={draft}
           onChange={(event) => onUpdateDraft(event.target.value)}
-          placeholder="Digite a pergunta de triagem..."
+          placeholder="Digite a mensagem do botão de pânico..."
         />
         <button type="submit" title="Enviar mensagem">
           <Send size={18} />
@@ -646,6 +809,36 @@ function ChatTriage({ incident, messages, onSend, onConfirm, onCloseAsNotEmergen
 
       {showConfirmForm && (
         <form className="confirm-emergency-form" onSubmit={handleConfirmSubmit}>
+          <section className="classification-suggestion">
+            <header>
+              <strong>Classificacao sugerida</strong>
+              <span>{loadingClassification ? "analisando" : classification?.suggested?.confianca || classification?.confianca || "regra"}</span>
+            </header>
+            {classification ? (
+              <>
+                <p>{classification.suggested?.justificativa || classification.justificativa}</p>
+                <div>
+                  {(classification.suggested?.palavras_identificadas || classification.palavras_identificadas || []).slice(0, 8).map((word) => (
+                    <span key={word}>{word}</span>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p>{loadingClassification ? "Identificando palavras de peso na conversa." : "Sem sugestao carregada. O operador pode classificar manualmente."}</p>
+            )}
+          </section>
+          <label>
+            Categoria
+            <input value={category} onChange={(event) => setCategory(event.target.value)} required />
+          </label>
+          <label>
+            Ocorrencia
+            <input value={occurrence} onChange={(event) => setOccurrence(event.target.value)} required />
+          </label>
+          <label>
+            Subtipo
+            <input value={subtype} onChange={(event) => setSubtype(event.target.value)} />
+          </label>
           <label>
             Nivel de risco
             <select value={riskLevel} onChange={(event) => setRiskLevel(event.target.value)}>
@@ -1346,6 +1539,812 @@ function NoticesPanel() {
   );
 }
 
+const occurrenceTypeOptions = [
+  "Alagamento recorrente",
+  "Deslizamento ou encosta instavel",
+  "Arvore com risco de queda",
+  "Fio, poste ou energia eletrica",
+  "Drenagem ou boca de lobo",
+  "Via com risco",
+  "Ressaca ou mare alta",
+  "Outro risco climatico"
+];
+
+const officialOccurrenceTypeOptions = [
+  "Alagamento",
+  "Enchente",
+  "Deslizamento",
+  "Queda de arvore",
+  "Fio eletrico solto",
+  "Poste em risco",
+  "Destelhamento",
+  "Obstrucao de via",
+  "Boca de lobo entupida",
+  "Rio/corrego transbordando",
+  "Mare alta/ressaca",
+  "Estrutura com risco de queda",
+  "Acumulo de lixo ou entulho agravando alagamento",
+  "Outro"
+];
+
+const officialRiskOptions = ["Baixo", "Medio", "Alto", "Critico"];
+
+const officialResponsibleAgencyOptions = [
+  "Defesa Civil",
+  "Bombeiros",
+  "Guarda Municipal",
+  "Transito",
+  "Obras",
+  "Limpeza Urbana",
+  "Celesc/energia",
+  "Samae/agua e esgoto",
+  "Outro setor responsavel"
+];
+
+const perceivedUrgencyOptions = [
+  ["baixa", "Baixa: precisa de vistoria preventiva"],
+  ["media", "Media: causa transtorno ou pode piorar"],
+  ["alta", "Alta: ha risco para pessoas, imoveis ou transito"],
+  ["emergencia", "Emergencia: ha vitima, pessoa presa, fio energizado, incendio ou risco imediato"]
+];
+
+function CitizenOccurrenceForm() {
+  const [step, setStep] = useState(1);
+  const [form, setForm] = useState({
+    description: "",
+    citizenSelectedType: "",
+    perceivedUrgency: "media",
+    address: "",
+    referencePoint: "",
+    latitude: "",
+    longitude: "",
+    citizenName: "",
+    citizenPhone: "",
+    citizenEmail: "",
+    isAnonymousPublicly: true,
+    emergencyAcknowledged: false
+  });
+  const [photos, setPhotos] = useState([]);
+  const [previews, setPreviews] = useState([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
+
+  function updateField(field, value) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  function useCurrentLocation() {
+    if (!navigator.geolocation) {
+      setError("Geolocalizacao indisponivel neste dispositivo.");
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        updateField("latitude", position.coords.latitude.toFixed(6));
+        updateField("longitude", position.coords.longitude.toFixed(6));
+        setError("");
+      },
+      () => setError("Nao foi possivel obter a localizacao. Informe o endereco ou marque manualmente.")
+    );
+  }
+
+  function handlePhotos(event) {
+    const selected = [...event.target.files].slice(0, 5);
+    setPhotos(selected);
+    previews.forEach((url) => URL.revokeObjectURL(url));
+    setPreviews(selected.map((file) => URL.createObjectURL(file)));
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setError("");
+
+    if (!form.description.trim()) {
+      setError("Descreva o que esta acontecendo.");
+      setStep(1);
+      return;
+    }
+
+    if (!form.latitude && !form.longitude && !form.address.trim()) {
+      setError("Informe GPS, coordenada manual ou endereco.");
+      setStep(2);
+      return;
+    }
+
+    if (!photos.length) {
+      setError("Adicione ao menos uma foto da area de risco.");
+      setStep(3);
+      return;
+    }
+
+    if (!form.emergencyAcknowledged) {
+      setError("Confirme a ciencia sobre chamadas de emergencia.");
+      setStep(4);
+      return;
+    }
+
+    const formData = new FormData();
+    Object.entries(form).forEach(([key, value]) => formData.append(key, String(value)));
+    formData.append("sourceChannel", "risk_area_app");
+    photos.forEach((file) => formData.append("photos", file));
+
+    setSubmitting(true);
+    try {
+      const response = await fetch("/api/climate-occurrences", {
+        method: "POST",
+        body: formData
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || "Nao foi possivel cadastrar a area de risco.");
+      }
+      setResult(data);
+      setStep(5);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (result) {
+    return (
+      <main className="citizen-occurrence-screen">
+        <section className="citizen-occurrence-card success">
+          <CheckCircle2 size={42} />
+          <h1>Area de risco cadastrada com sucesso</h1>
+          <p>A equipe responsavel fara a triagem das informacoes e o ponto aparecera no mapa.</p>
+          <strong>{result.protocolNumber}</strong>
+          <span>Status inicial: {result.status}</span>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="citizen-occurrence-screen">
+      <form className="citizen-occurrence-card" onSubmit={handleSubmit}>
+        <header>
+          <span className="eyebrow">Canal cidadao</span>
+          <h1>Cadastrar area de risco</h1>
+          <p>Informe o ponto com GPS, uma foto e uma descricao simples para que a Defesa Civil visualize a area no mapa.</p>
+        </header>
+
+        <div className="citizen-steps">
+          {[1, 2, 3, 4].map((item) => (
+            <button type="button" className={step === item ? "active" : ""} onClick={() => setStep(item)} key={item}>
+              {item}
+            </button>
+          ))}
+        </div>
+
+        {error && <div className="inline-warning">{error}</div>}
+
+        {step === 1 && (
+          <section className="citizen-step-panel">
+            <label>
+              Tipo de risco
+              <select value={form.citizenSelectedType} onChange={(event) => updateField("citizenSelectedType", event.target.value)}>
+                <option value="">Classificar automaticamente</option>
+                {occurrenceTypeOptions.map((option) => <option key={option} value={option}>{option}</option>)}
+              </select>
+            </label>
+            <label>
+              Descricao da area
+              <textarea
+                value={form.description}
+                onChange={(event) => updateField("description", event.target.value)}
+                placeholder="Descreva o risco. Exemplo: rua alaga sempre, encosta com rachadura, arvore inclinada, boca de lobo entupida..."
+                rows={5}
+                required
+              />
+            </label>
+            <label>
+              Urgencia percebida
+              <select value={form.perceivedUrgency} onChange={(event) => updateField("perceivedUrgency", event.target.value)}>
+                {perceivedUrgencyOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          </section>
+        )}
+
+        {step === 2 && (
+          <section className="citizen-step-panel">
+            <button type="button" className="secondary-action" onClick={useCurrentLocation}>
+              <Crosshair size={16} />
+              Capturar GPS atual
+            </button>
+            <div className="coordinate-grid">
+              <label>
+                Latitude
+                <input value={form.latitude} onChange={(event) => updateField("latitude", event.target.value)} placeholder="-26.990000" />
+              </label>
+              <label>
+                Longitude
+                <input value={form.longitude} onChange={(event) => updateField("longitude", event.target.value)} placeholder="-48.635000" />
+              </label>
+            </div>
+            <label>
+              Endereco ou ponto de referencia
+              <input value={form.address} onChange={(event) => updateField("address", event.target.value)} placeholder="Rua, numero, bairro ou referencia" />
+            </label>
+            <label>
+              Complemento/referencia
+              <input value={form.referencePoint} onChange={(event) => updateField("referencePoint", event.target.value)} placeholder="Proximo a..." />
+            </label>
+          </section>
+        )}
+
+        {step === 3 && (
+          <section className="citizen-step-panel">
+            <label>
+              Foto da area de risco
+              <input type="file" accept="image/jpeg,image/png,image/webp" multiple required onChange={handlePhotos} />
+            </label>
+            <p className="muted-text">Envie pelo menos uma foto. Voce pode anexar ate 5 imagens.</p>
+            <div className="citizen-photo-preview">
+              {previews.map((url) => <img src={url} alt="Preview" key={url} />)}
+            </div>
+          </section>
+        )}
+
+        {step === 4 && (
+          <section className="citizen-step-panel">
+            <div className="emergency-advice">Em caso de risco imediato a vida, ligue 193, 199 ou 192.</div>
+            <label>
+              Nome
+              <input value={form.citizenName} onChange={(event) => updateField("citizenName", event.target.value)} />
+            </label>
+            <label>
+              Telefone
+              <input value={form.citizenPhone} onChange={(event) => updateField("citizenPhone", event.target.value)} />
+            </label>
+            <label>
+              E-mail
+              <input value={form.citizenEmail} onChange={(event) => updateField("citizenEmail", event.target.value)} />
+            </label>
+            <label className="inline-check">
+              <input type="checkbox" checked={form.isAnonymousPublicly} onChange={(event) => updateField("isAnonymousPublicly", event.target.checked)} />
+              Nao quero me identificar publicamente
+            </label>
+            <label className="inline-check">
+              <input type="checkbox" checked={form.emergencyAcknowledged} onChange={(event) => updateField("emergencyAcknowledged", event.target.checked)} />
+              Estou ciente de que risco imediato deve ser comunicado por telefone de emergencia.
+            </label>
+          </section>
+        )}
+
+        <footer className="citizen-form-actions">
+          {step > 1 && <button type="button" className="secondary-action" onClick={() => setStep((current) => current - 1)}>Voltar</button>}
+          {step < 4 ? (
+            <button type="button" className="primary-action" onClick={() => setStep((current) => current + 1)}>Continuar</button>
+          ) : (
+            <button type="submit" className="primary-action" disabled={submitting}>
+              {submitting ? "Enviando..." : "Cadastrar area de risco"}
+            </button>
+          )}
+        </footer>
+      </form>
+    </main>
+  );
+}
+
+function ClimateOccurrenceMapPanel({ standalone = false } = {}) {
+  const [occurrences, setOccurrences] = useState([]);
+  const [mapItems, setMapItems] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [approvedDetail, setApprovedDetail] = useState(null);
+  const [selectedTriage, setSelectedTriage] = useState(null);
+  const [filters, setFilters] = useState({ riskLevel: "" });
+  const [loading, setLoading] = useState(true);
+  const [triageDraft, setTriageDraft] = useState({
+    riskLevel: "",
+    occurrenceType: "",
+    operatorNote: "",
+    affectedRadiusM: "",
+  });
+  const [rejectModalOpen, setRejectModalOpen] = useState(false);
+  const [rejectionReason, setRejectionReason] = useState("");
+  const [triageError, setTriageError] = useState("");
+  const [triageSaving, setTriageSaving] = useState(false);
+  const [mapReady, setMapReady] = useState(false);
+  const mapContainerRef = useRef(null);
+  const mapRef = useRef(null);
+  const markersLayerRef = useRef(null);
+  const markersByIdRef = useRef(new Map());
+
+  async function loadOccurrences() {
+    setLoading(true);
+    const query = new URLSearchParams(Object.entries(filters).filter(([_key, value]) => value));
+    try {
+      const [list, map] = await Promise.all([
+        request(`/api/climate-occurrences?${query.toString()}`),
+        request(`/api/climate-occurrences/map?${query.toString()}`)
+      ]);
+      setOccurrences(list);
+      setMapItems(map);
+      setSelected((current) => current ? list.find((item) => item.id === current.id) || null : null);
+      setSelectedTriage((current) => current ? list.find((item) => item.id === current.id && isPendingTriageStatus(item.status)) || null : null);
+    } catch {
+      setOccurrences([]);
+      setMapItems([]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadOccurrences();
+  }, [filters.riskLevel]);
+
+  useEffect(() => {
+    if (!selectedTriage) {
+      setTriageError("");
+      return;
+    }
+    setTriageDraft({
+      riskLevel: selectedTriage.riskLevel || "",
+      occurrenceType: selectedTriage.finalOccurrenceType || selectedTriage.autoOccurrenceType || "",
+      operatorNote: selectedTriage.publicNotes || selectedTriage.internalNotes || "",
+      affectedRadiusM: selectedTriage.affectedRadiusM || "",
+    });
+    setRejectionReason("");
+    setTriageError("");
+  }, [selectedTriage?.id]);
+
+  useEffect(() => {
+    if (!mapContainerRef.current || mapRef.current) {
+      return;
+    }
+
+    const map = L.map(mapContainerRef.current, {
+      zoomControl: true,
+      scrollWheelZoom: true,
+      doubleClickZoom: true,
+      preferCanvas: true
+    }).setView(balnearioCamboriuMapCenter, 13);
+
+    L.tileLayer(mapTileUrl, {
+      attribution: mapTileAttribution,
+      maxZoom: 19
+    }).addTo(map);
+
+    markersLayerRef.current = L.layerGroup().addTo(map);
+    mapRef.current = map;
+    setMapReady(true);
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      markersLayerRef.current = null;
+      markersByIdRef.current = new Map();
+    };
+  }, []);
+
+  async function selectOccurrence(item) {
+    setSelected(item);
+    const marker = markersByIdRef.current.get(item.id);
+    if (marker && mapRef.current) {
+      marker.setPopupContent(renderOccurrencePopup(item));
+      marker.openPopup();
+      mapRef.current.flyTo(marker.getLatLng(), Math.max(mapRef.current.getZoom(), 16), {
+        animate: true,
+        duration: 0.45
+      });
+    }
+
+    try {
+      const occurrence = await request(`/api/climate-occurrences/${item.id}`);
+      setSelected(occurrence);
+      const updatedMarker = markersByIdRef.current.get(item.id);
+      if (updatedMarker) {
+        updatedMarker.setPopupContent(renderOccurrencePopup(occurrence));
+        updatedMarker.openPopup();
+      }
+    } catch {
+      setSelected(item);
+    }
+  }
+
+  useEffect(() => {
+    if (!mapReady || !mapRef.current || !markersLayerRef.current) {
+      return;
+    }
+
+    const map = mapRef.current;
+    const markersLayer = markersLayerRef.current;
+    markersLayer.clearLayers();
+
+    const bounds = [];
+    const markersById = new Map();
+
+    mapItems.forEach((item) => {
+      const coordinates = parseCoordinates(item);
+      if (!coordinates) {
+        return;
+      }
+
+      const marker = L.marker(coordinates, {
+        icon: createRiskPinIcon(item.risk_level || item.riskLevel, item.status)
+      });
+      const radiusMeters = Number(item.affected_radius_m || item.affectedRadiusM);
+
+      marker.bindPopup(renderOccurrencePopup(item), {
+        maxWidth: 320,
+        minWidth: 240,
+        closeButton: true,
+        autoPan: true
+      });
+
+      marker.bindTooltip(item.protocol_number || item.protocolNumber || "Area de risco", {
+        direction: "top",
+        offset: [0, -12],
+        opacity: 0.95,
+        sticky: true
+      });
+
+      marker.on("click", () => {
+        selectOccurrence(occurrences.find((occurrence) => occurrence.id === item.id) || item);
+      });
+
+      marker.addTo(markersLayer);
+      if (Number.isFinite(radiusMeters) && radiusMeters > 0) {
+        L.circle(coordinates, {
+          radius: radiusMeters,
+          color: riskMapColor(item.risk_level || item.riskLevel),
+          fillColor: riskMapColor(item.risk_level || item.riskLevel),
+          fillOpacity: 0.14,
+          opacity: 0.55,
+          weight: 2
+        }).addTo(markersLayer);
+      }
+      markersById.set(item.id, marker);
+      bounds.push(coordinates);
+    });
+
+    markersByIdRef.current = markersById;
+
+    if (bounds.length === 1) {
+      map.setView(bounds[0], 15);
+    } else if (bounds.length > 1) {
+      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
+    }
+  }, [mapItems, mapReady, occurrences]);
+
+  useEffect(() => {
+    if (!mapRef.current || !selected?.id) {
+      return;
+    }
+
+    const marker = markersByIdRef.current.get(selected.id);
+    if (!marker) {
+      return;
+    }
+
+    mapRef.current.panTo(marker.getLatLng(), { animate: true, duration: 0.5 });
+  }, [selected?.id]);
+
+  function openDetachedMap() {
+    window.open(`${window.location.origin}/admin/mapa-risco`, "_blank", "noopener,noreferrer");
+  }
+
+  async function approveSelectedOccurrence() {
+    if (!selectedTriage) return;
+    setTriageError("");
+
+    if (!triageDraft.riskLevel) {
+      setTriageError("Informe o nivel de risco antes de aprovar.");
+      return;
+    }
+    if (!triageDraft.occurrenceType) {
+      setTriageError("Informe o tipo de ocorrencia antes de aprovar.");
+      return;
+    }
+    if (!selectedTriage.latitude || !selectedTriage.longitude) {
+      setTriageError("Ocorrencia sem GPS valido nao pode ir para o mapa.");
+      return;
+    }
+
+    setTriageSaving(true);
+    try {
+      const updated = await request(`/api/climate-occurrences/${selectedTriage.id}/approve`, {
+        method: "POST",
+        body: JSON.stringify({
+          riskLevel: triageDraft.riskLevel,
+          occurrenceType: triageDraft.occurrenceType,
+          operatorNote: triageDraft.operatorNote,
+          affectedRadiusM: triageDraft.affectedRadiusM,
+        })
+      });
+      setSelected(updated);
+      setSelectedTriage(null);
+      await loadOccurrences();
+    } catch (err) {
+      setTriageError(err.message || "Nao foi possivel aprovar a ocorrencia.");
+    } finally {
+      setTriageSaving(false);
+    }
+  }
+
+  async function openApprovedDetail(item) {
+    setApprovedDetail(item);
+    try {
+      setApprovedDetail(await request(`/api/climate-occurrences/${item.id}`));
+    } catch {
+      setApprovedDetail(item);
+    }
+  }
+
+  async function selectTriageOccurrence(item) {
+    setSelectedTriage(item);
+    setTriageError("");
+    try {
+      setSelectedTriage(await request(`/api/climate-occurrences/${item.id}`));
+    } catch {
+      setSelectedTriage(item);
+    }
+  }
+
+  async function rejectSelectedOccurrence() {
+    if (!selectedTriage) return;
+    setTriageError("");
+
+    if (!rejectionReason.trim()) {
+      setTriageError("Informe o motivo da rejeicao.");
+      return;
+    }
+
+    setTriageSaving(true);
+    try {
+      await request(`/api/climate-occurrences/${selectedTriage.id}/reject`, {
+        method: "POST",
+        body: JSON.stringify({ reason: rejectionReason.trim() })
+      });
+      setSelectedTriage(null);
+      setRejectModalOpen(false);
+      setRejectionReason("");
+      await loadOccurrences();
+    } catch (err) {
+      setTriageError(err.message || "Nao foi possivel rejeitar a ocorrencia.");
+    } finally {
+      setTriageSaving(false);
+    }
+  }
+
+  const pendingOccurrences = occurrences.filter((item) => isPendingTriageStatus(item.status));
+  const publishedOccurrences = occurrences.filter((item) => isPublishedMapStatus(item.status));
+
+  return (
+    <section className={`occurrence-map-panel ${standalone ? "standalone" : ""}`}>
+      <div className="occurrence-filters">
+        <div className="risk-filter-bar" role="tablist" aria-label="Filtrar ocorrencias por risco">
+          {riskFilterOptions.map((option) => (
+            <button
+              key={option.value || "all"}
+              type="button"
+              className={`risk-filter-pill ${option.value ? String(option.value).toLowerCase() : "all"} ${filters.riskLevel === option.value ? "active" : ""}`}
+              onClick={() => setFilters((current) => ({ ...current, riskLevel: option.value }))}
+              aria-pressed={filters.riskLevel === option.value}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <div className="map-action-bar">
+          {!standalone && (
+            <button type="button" className="secondary-action" onClick={openDetachedMap}>
+              <ExternalLink size={16} />
+              Abrir mapa
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="occurrence-map-layout">
+        <div className="occurrence-map-stage">
+          <section ref={mapContainerRef} className="occurrence-map-surface" aria-label="Mapa de Balneario Camboriu" />
+          {loading && <div className="map-loading-overlay">Carregando pontos no mapa...</div>}
+        </div>
+
+        <aside className="occurrence-side-list">
+          <header>
+            <strong>{loading ? "Carregando..." : `${publishedOccurrences.length} aprovadas`}</strong>
+            <button className="icon-action" onClick={loadOccurrences} title="Atualizar">
+              <RefreshCw size={16} />
+            </button>
+          </header>
+          <div>
+            <div className="occurrence-list-section">
+              <span>Ocorrencias aprovadas</span>
+              {publishedOccurrences.length ? publishedOccurrences.map((item) => (
+                <button
+                  type="button"
+                  className={`occurrence-list-item ${approvedDetail?.id === item.id ? "active" : ""}`}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    openApprovedDetail(item);
+                  }}
+                  key={item.id}
+                >
+                  <span className={`risk-chip ${String(item.riskLevel || "").toLowerCase()}`}>{item.riskLevel || "n/i"}</span>
+                  <strong>{item.protocolNumber}</strong>
+                  <p>{item.finalOccurrenceType || item.autoOccurrenceType}</p>
+                  <small>{item.description || item.neighborhood || item.address || "Sem descricao"}</small>
+                  <span className="occurrence-card-open-label">Abrir descricao</span>
+                </button>
+              )) : <p className="muted-text">Nenhuma ocorrencia publicada.</p>}
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <section className="map-triage-board">
+        <aside className="triage-queue-column">
+          <header>
+            <span className="eyebrow">Requisicoes recebidas</span>
+            <h3>{pendingOccurrences.length} pendentes de aprovacao</h3>
+          </header>
+          <div>
+            {pendingOccurrences.length ? pendingOccurrences.map((item) => (
+              <button className={`occurrence-list-item pending ${selectedTriage?.id === item.id ? "active" : ""}`} onClick={() => selectTriageOccurrence(item)} key={item.id}>
+                <strong>{item.protocolNumber}</strong>
+                <p>{item.finalOccurrenceType || item.autoOccurrenceType}</p>
+                <small>{item.neighborhood || item.address || "Sem bairro"} - {item.createdAt ? new Date(`${item.createdAt}Z`).toLocaleString("pt-BR") : item.status}</small>
+              </button>
+            )) : <p className="muted-text">Nenhuma requisicao aguardando triagem.</p>}
+          </div>
+        </aside>
+
+        <section className="triage-operator-column">
+          {selectedTriage ? (
+            <>
+              <header>
+                <div>
+                  <span className="eyebrow">{selectedTriage.protocolNumber}</span>
+                  <h3>{selectedTriage.finalOccurrenceType || selectedTriage.autoOccurrenceType || "Triagem da ocorrencia"}</h3>
+                </div>
+                <span className="triage-status-pill">{selectedTriage.status}</span>
+              </header>
+              <p>{selectedTriage.description}</p>
+              <div className="occurrence-detail-grid">
+                <div><span>Endereco</span><strong>{selectedTriage.address || selectedTriage.referencePoint || "Nao informado"}</strong></div>
+                <div><span>GPS</span><strong>{selectedTriage.latitude && selectedTriage.longitude ? `${selectedTriage.latitude}, ${selectedTriage.longitude}` : "Nao informado"}</strong></div>
+                <div><span>Contato</span><strong>{selectedTriage.isAnonymousPublicly ? "Oculto publicamente" : selectedTriage.citizenName || "Nao informado"}</strong></div>
+                <div><span>Telefone</span><strong>{selectedTriage.citizenPhone || "Nao informado"}</strong></div>
+                <div><span>Envio</span><strong>{selectedTriage.createdAt ? new Date(`${selectedTriage.createdAt}Z`).toLocaleString("pt-BR") : "Nao informado"}</strong></div>
+              </div>
+              {selectedTriage.photos?.length ? (
+                <div className="occurrence-photo-strip">
+                  {selectedTriage.photos.map((photo) => <img src={photo.fileUrl} alt="Ocorrencia" key={photo.id} />)}
+                </div>
+              ) : <p className="muted-text">Sem fotos anexadas.</p>}
+
+              <div className="occurrence-triage-grid compact">
+                <label>
+                  Nivel de risco
+                  <select value={triageDraft.riskLevel} onChange={(event) => setTriageDraft((current) => ({ ...current, riskLevel: event.target.value }))}>
+                    <option value="">Selecionar risco</option>
+                    {officialRiskOptions.map((risk) => <option key={risk} value={risk}>{risk}</option>)}
+                  </select>
+                </label>
+                <label>
+                  Raio afetado (metros)
+                  <input
+                    type="number"
+                    min="0"
+                    step="10"
+                    value={triageDraft.affectedRadiusM}
+                    onChange={(event) => setTriageDraft((current) => ({ ...current, affectedRadiusM: event.target.value }))}
+                    placeholder="Ex.: 150"
+                  />
+                </label>
+              </div>
+              <label className="triage-textarea-field">
+                Observacao do operador
+                <textarea
+                  value={triageDraft.operatorNote}
+                  onChange={(event) => setTriageDraft((current) => ({ ...current, operatorNote: event.target.value }))}
+                  rows={3}
+                  placeholder="Observacao que aparecera no card do pin."
+                />
+              </label>
+              <div className="occurrence-triage-grid compact">
+                <label>
+                  Tipo de ocorrencia
+                  <select value={triageDraft.occurrenceType} onChange={(event) => setTriageDraft((current) => ({ ...current, occurrenceType: event.target.value }))}>
+                    <option value="">Selecionar tipo</option>
+                    {officialOccurrenceTypeOptions.map((type) => <option key={type} value={type}>{type}</option>)}
+                  </select>
+                </label>
+              </div>
+              {triageError && <div className="inline-warning compact">{triageError}</div>}
+              <div className="occurrence-triage-actions">
+                <button type="button" className="primary-action" onClick={approveSelectedOccurrence} disabled={triageSaving}>
+                  Aprovar no mapa
+                </button>
+                <button type="button" className="secondary-action danger" onClick={() => setRejectModalOpen(true)} disabled={triageSaving}>
+                  Rejeitar
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="triage-empty-state">
+              <ShieldAlert size={32} />
+              <h3>Selecione uma requisicao</h3>
+              <p>Escolha uma ocorrencia pendente na coluna ao lado para classificar e aprovar no mapa.</p>
+            </div>
+          )}
+        </section>
+      </section>
+
+      {approvedDetail && (
+        <div className="incident-detail-overlay" onClick={() => setApprovedDetail(null)}>
+          <section className="incident-detail-modal" onClick={(event) => event.stopPropagation()}>
+            <header>
+              <div>
+                <span className="eyebrow">{approvedDetail.protocolNumber}</span>
+                <h2>{approvedDetail.finalOccurrenceType || approvedDetail.autoOccurrenceType || "Ocorrencia aprovada"}</h2>
+              </div>
+              <button className="icon-action" onClick={() => setApprovedDetail(null)} title="Fechar">
+                <X size={16} />
+              </button>
+            </header>
+            <p>{approvedDetail.description}</p>
+            <div className="incident-detail-grid">
+              <div><span>Risco</span><strong>{approvedDetail.riskLevel || "Nao informado"}</strong></div>
+              <div><span>Status</span><strong>{approvedDetail.status}</strong></div>
+              <div><span>GPS</span><strong>{approvedDetail.latitude && approvedDetail.longitude ? `${approvedDetail.latitude}, ${approvedDetail.longitude}` : "Nao informado"}</strong></div>
+              <div><span>Endereco</span><strong>{approvedDetail.address || approvedDetail.referencePoint || "Nao informado"}</strong></div>
+              <div><span>Raio afetado</span><strong>{approvedDetail.affectedRadiusM ? `${approvedDetail.affectedRadiusM} m` : "Nao informado"}</strong></div>
+              <div><span>Aprovado por</span><strong>{approvedDetail.approvedBy || "Nao informado"}</strong></div>
+            </div>
+            {approvedDetail.publicNotes && (
+              <section className="incident-detail-section">
+                <h3>Observacao do operador</h3>
+                <p>{approvedDetail.publicNotes}</p>
+              </section>
+            )}
+            {approvedDetail.photos?.length ? (
+              <section className="incident-detail-section">
+                <h3>Fotos</h3>
+                <div className="detail-photo-grid">
+                  {approvedDetail.photos.map((photo) => <img src={photo.fileUrl} alt="Ocorrencia" key={photo.id} />)}
+                </div>
+              </section>
+            ) : <p className="muted-text">Sem fotos anexadas.</p>}
+          </section>
+        </div>
+      )}
+
+      {rejectModalOpen && selectedTriage && (
+        <div className="incident-detail-overlay">
+          <section className="rejection-modal">
+            <header>
+              <div>
+                <span className="eyebrow">{selectedTriage.protocolNumber}</span>
+                <h3>Motivo da rejeicao</h3>
+              </div>
+            </header>
+            <textarea value={rejectionReason} onChange={(event) => setRejectionReason(event.target.value)} rows={4} placeholder="Descreva por que esta requisicao sera rejeitada." />
+            {triageError && <div className="inline-warning compact">{triageError}</div>}
+            <div className="occurrence-triage-actions">
+              <button type="button" className="secondary-action" onClick={() => { setRejectModalOpen(false); setRejectionReason(""); }}>
+                Cancelar
+              </button>
+              <button type="button" className="secondary-action danger" onClick={rejectSelectedOccurrence} disabled={triageSaving}>
+                Confirmar rejeicao
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Dashboard({ username, onSessionExpired }) {
   const [incidents, setIncidents] = useState([]);
   const [messages, setMessages] = useState([]);
@@ -1457,17 +2456,22 @@ function Dashboard({ username, onSessionExpired }) {
     setDraft("");
   }
 
-  async function handleConfirmEmergency({ priority, assignedTeam, description }) {
+  async function handleConfirmEmergency({ priority, assignedTeam, description, finalClassification }) {
     if (!activeIncident) {
       return;
     }
+
+    await request(`/api/incidents/${activeIncident.id}/classification`, {
+      method: "PATCH",
+      body: JSON.stringify({ finalClassification })
+    });
 
     await request(`/api/incidents/${activeIncident.id}`, {
       method: "PATCH",
       body: JSON.stringify({
         status: "open",
         priority,
-        emergencyType: activeIncident.emergencyType === "Aguardando triagem" ? "Emergencia climatica" : activeIncident.emergencyType,
+        emergencyType: finalClassification?.ocorrencia || activeIncident.emergencyType,
         assignedTeam,
         notes: description
       })
@@ -1528,7 +2532,7 @@ function Dashboard({ username, onSessionExpired }) {
       />
 
       <section className="page-shell">
-        <header className={`topbar ${activePage === "kanban" ? "topbar-compact" : ""}`}>
+        <header className={`topbar ${activePage === "kanban" ? "topbar-compact" : ""} ${activePage === "occurrenceMap" ? "topbar-map" : ""}`}>
           {activePage !== "kanban" && (
             <div>
               <span className="eyebrow">{pages[activePage].eyebrow}</span>
@@ -1539,7 +2543,7 @@ function Dashboard({ username, onSessionExpired }) {
 
         {error && <div className="error-banner">{error}</div>}
 
-        {activePage !== "climate" && activePage !== "dashboard" && activePage !== "avisos" && (
+        {activePage !== "climate" && activePage !== "dashboard" && activePage !== "avisos" && activePage !== "occurrenceMap" && (
           <section className="stats-row">
             <Stat icon={MessageSquareText} label="em triagem" value={triageIncidents.length} tone="amber" />
             <Stat icon={Siren} label="criticos" value={criticalCount} tone="red" />
@@ -1565,6 +2569,8 @@ function Dashboard({ username, onSessionExpired }) {
           </div>
         ) : activePage === "kanban" ? (
           <Kanban incidents={openIncidents} onMove={handleMove} />
+        ) : activePage === "occurrenceMap" ? (
+          <ClimateOccurrenceMapPanel />
         ) : activePage === "avisos" ? (
           <NoticesPanel />
         ) : (
@@ -1575,18 +2581,47 @@ function Dashboard({ username, onSessionExpired }) {
   );
 }
 
+function StandaloneRiskMap({ username, onSessionExpired }) {
+  async function handleLogout() {
+    await request("/api/auth/logout", { method: "POST" }).catch(() => {});
+    onSessionExpired();
+  }
+
+  return (
+    <main className="standalone-map-shell">
+      <header className="standalone-map-header">
+        <div>
+          <span className="eyebrow">Georreferenciamento</span>
+          <h1>Mapa de areas de risco</h1>
+        </div>
+        <button className="logout-button" onClick={handleLogout} title="Sair">
+          <LogOut size={16} />
+          <span>{username}</span>
+        </button>
+      </header>
+      <ClimateOccurrenceMapPanel standalone />
+    </main>
+  );
+}
+
 function App() {
   const [authStatus, setAuthStatus] = useState("checking");
   const [username, setUsername] = useState(null);
+  const pathname = window.location.pathname;
+  const isCitizenOccurrenceRoute = ["/ocorrencia", "/area-risco"].some((route) => pathname.endsWith(route));
+  const isStandaloneRiskMapRoute = pathname.endsWith("/mapa-risco");
 
   useEffect(() => {
+    if (isCitizenOccurrenceRoute) {
+      return;
+    }
     request("/api/auth/me")
       .then((data) => {
         setUsername(data.username);
         setAuthStatus("authenticated");
       })
       .catch(() => setAuthStatus("anonymous"));
-  }, []);
+  }, [isCitizenOccurrenceRoute]);
 
   function handleLoginSuccess(name) {
     setUsername(name);
@@ -1596,6 +2631,10 @@ function App() {
   function handleSessionExpired() {
     setUsername(null);
     setAuthStatus("anonymous");
+  }
+
+  if (isCitizenOccurrenceRoute) {
+    return <CitizenOccurrenceForm />;
   }
 
   if (authStatus === "checking") {
@@ -1608,6 +2647,10 @@ function App() {
 
   if (authStatus === "anonymous") {
     return <Login onSuccess={handleLoginSuccess} />;
+  }
+
+  if (isStandaloneRiskMapRoute) {
+    return <StandaloneRiskMap username={username} onSessionExpired={handleSessionExpired} />;
   }
 
   return <Dashboard username={username} onSessionExpired={handleSessionExpired} />;

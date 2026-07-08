@@ -1,6 +1,7 @@
 import express from "express";
 import { integrationRegistryService } from "../services/integration-registry-service.js";
 import { externalDataIngestionService } from "../services/external-data-ingestion-service.js";
+import { scheduledIntegrationService } from "../services/scheduled-integration-service.js";
 import {
   disasterHistoryService,
   forecastService,
@@ -80,6 +81,18 @@ export function createIntegrationRouter({ requireAdminAuth }) {
         return;
       }
       response.json(job);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/integrations/scheduler/status", requireAdminAuth, async (_request, response) => {
+    response.json(scheduledIntegrationService.getStatus());
+  });
+
+  router.post("/integrations/scheduler/run-due", requireAdminAuth, async (request, response, next) => {
+    try {
+      response.status(202).json(await scheduledIntegrationService.runDueSources(request.body || {}));
     } catch (error) {
       next(error);
     }
@@ -254,4 +267,3 @@ export function createIntegrationRouter({ requireAdminAuth }) {
 
   return router;
 }
-

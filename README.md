@@ -46,6 +46,42 @@ Todos os payloads externos relevantes sao preservados em `raw_payload` para audi
 
 Os endpoints foram expostos sob `/api`, porque o projeto ja usa esse prefixo no Vite, Nginx e frontend.
 
+Classificacao de ocorrencias:
+
+- `GET /api/occurrences/taxonomy`
+- `POST /api/occurrences/classify`
+- `GET /api/incidents/:id/classification`
+- `GET /api/incidents/:id/classification/history`
+- `POST /api/incidents/:id/reclassify`
+- `PATCH /api/incidents/:id/classification`
+
+A classificacao fica em `server/modules/occurrences` e usa:
+
+- `occurrenceClassifierService`: classificador principal por regras;
+- `keywordWeightService`: matriz de palavras-chave e pesos;
+- `riskAssessmentService`: conversao de risco para prioridade visual;
+- `agencyRoutingService`: regras obrigatorias de acionamento dos orgaos;
+- `occurrenceDataService`: seed da taxonomia, sugestao, confirmacao final e historico.
+
+No fluxo da triagem, a conversa do cidadao e a descricao do chamado sao reclassificadas automaticamente. O operador pode aceitar ou corrigir categoria, ocorrencia, subtipo, risco e entidades responsaveis antes de enviar para atendimento. O sistema salva tanto a sugestao por regra quanto a classificacao final escolhida.
+
+Ocorrencias climaticas do cidadao:
+
+- formulario publico: `/admin/ocorrencia`
+- `POST /api/climate-occurrences`
+- `GET /api/climate-occurrences`
+- `GET /api/climate-occurrences/map`
+- `GET /api/climate-occurrences/stats`
+- `GET /api/climate-occurrences/:id`
+- `PATCH /api/climate-occurrences/:id/status`
+- `PATCH /api/climate-occurrences/:id/classification`
+- `POST /api/climate-occurrences/:id/photos`
+- `POST /api/climate-occurrences/:id/mark-duplicate`
+- `POST /api/climate-occurrences/:id/resolve`
+- `POST /api/climate-occurrences/:id/reclassify`
+
+O painel administrativo possui a aba `Mapa`, com marcadores por coordenada, filtros por status/risco/bairro/orgao, lista lateral e detalhe resumido. Dados pessoais marcados como anonimos nao devem ser exibidos em visualizacoes publicas; no painel, permanecem restritos a usuarios autenticados.
+
 Fontes e jobs:
 
 - `GET /api/integrations/sources`
@@ -55,6 +91,8 @@ Fontes e jobs:
 - `GET /api/integrations/status`
 - `GET /api/integrations/jobs`
 - `GET /api/integrations/jobs/:id`
+- `GET /api/integrations/scheduler/status`
+- `POST /api/integrations/scheduler/run-due`
 
 Observacoes:
 
@@ -143,10 +181,23 @@ Variaveis existentes:
 - `JWT_SECRET`
 - `ADMIN_USERNAME`
 - `ADMIN_PASSWORD`
+- `INTEGRATION_SCHEDULER_ENABLED`
+- `INTEGRATION_SCHEDULER_INTERVAL_MS`
 
 ## Jobs Agendados
 
-A estrutura de job esta persistida em `data_import_jobs`. A execucao agendada ainda deve ser conectada em etapa posterior com `node-cron`, BullMQ ou equivalente.
+A estrutura de job esta persistida em `data_import_jobs`. O projeto possui um scheduler simples em `server/modules/integrations/services/scheduled-integration-service.js`.
+
+Por padrao, ele fica desligado para evitar chamadas externas inesperadas em desenvolvimento. Para habilitar:
+
+- `INTEGRATION_SCHEDULER_ENABLED=true`
+- `INTEGRATION_SCHEDULER_INTERVAL_MS=300000`
+
+O scheduler respeita `integration_sources.update_frequency_minutes` e sincroniza automaticamente apenas providers ja implementados: `open_meteo`, `cptec`, `inmet_alerts` e `inmet`. Fontes preparadas, mas dependentes de URL real/configuracao, ficam fora do auto-sync ate serem ativadas com provider real.
+
+Tambem e possivel executar manualmente fontes vencidas por:
+
+- `POST /api/integrations/scheduler/run-due`
 
 Frequencias sugeridas:
 
@@ -172,4 +223,3 @@ As frequencias ficam em `integration_sources.update_frequency_minutes`, evitando
 - `npm run client`: apenas Vite.
 - `npm run build`: build frontend.
 - `npm test`: testes unitarios da camada de integracoes.
-

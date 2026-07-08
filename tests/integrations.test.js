@@ -3,6 +3,7 @@ import test from "node:test";
 import { observationNormalizer } from "../server/modules/integrations/normalizers/observation-normalizer.js";
 import { ensureCelsius, ensureKmH, ensureMeters, ensureMillimeters } from "../server/modules/integrations/normalizers/units.js";
 import { parseCptecForecastXml } from "../server/modules/integrations/normalizers/xml.js";
+import { isSourceDueForSync } from "../server/modules/integrations/services/scheduled-integration-service.js";
 
 test("normaliza previsao CPTEC em XML", () => {
   const xml = `
@@ -79,3 +80,27 @@ test("normaliza observacao Open-Meteo preservando payload bruto", () => {
   assert.equal(observations.some((item) => item.observationType === "rain_1h"), true);
 });
 
+test("identifica fontes implementadas vencidas para sincronizacao", () => {
+  const now = new Date("2026-07-08T12:00:00Z");
+
+  assert.equal(isSourceDueForSync({
+    provider: "open_meteo",
+    isActive: true,
+    updateFrequencyMinutes: 60,
+    lastSuccessAt: "2026-07-08 10:30:00",
+  }, now), true);
+
+  assert.equal(isSourceDueForSync({
+    provider: "open_meteo",
+    isActive: true,
+    updateFrequencyMinutes: 60,
+    lastSuccessAt: "2026-07-08 11:30:00",
+  }, now), false);
+
+  assert.equal(isSourceDueForSync({
+    provider: "cemaden",
+    isActive: true,
+    updateFrequencyMinutes: 30,
+    lastSuccessAt: null,
+  }, now), false);
+});

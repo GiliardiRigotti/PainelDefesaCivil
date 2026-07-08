@@ -37,7 +37,7 @@ async function finishJob(jobId, patch) {
 }
 
 export class ExternalDataIngestionService {
-  async syncSource(idOrProvider) {
+  async syncSource(idOrProvider, options = {}) {
     const source = await integrationRegistryService.getSource(idOrProvider);
     if (!source) {
       const error = new Error("Fonte de integracao nao encontrada.");
@@ -45,7 +45,7 @@ export class ExternalDataIngestionService {
       throw error;
     }
 
-    const jobId = await createJob(source, "manual_sync");
+    const jobId = await createJob(source, options.jobType || "manual_sync");
     try {
       const result = await this.collectAndPersist(source);
       await finishJob(jobId, { status: JOB_STATUS.success, ...result });
@@ -391,4 +391,3 @@ export class ExternalDataIngestionService {
 }
 
 export const externalDataIngestionService = new ExternalDataIngestionService();
-
