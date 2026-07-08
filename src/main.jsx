@@ -365,7 +365,7 @@ function SideMenu({ activePage, onNavigate, username, onLogout }) {
             onClick={() => onNavigate("climate")}
           >
             <CloudRain size={20} />
-            <span>Monitoramento de clima</span>
+            <span>Clima</span>
           </button>
           <button
             className={activePage === "occurrenceMap" ? "active" : ""}
