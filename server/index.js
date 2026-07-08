@@ -18,6 +18,12 @@ import {
   updateAdminPassword,
   verifyAdminCredentials,
 } from "./auth.js";
+import { createIntegrationRouter } from "./modules/integrations/controllers/integration-routes.js";
+import { integrationRegistryService } from "./modules/integrations/services/integration-registry-service.js";
+import { scheduledIntegrationService } from "./modules/integrations/services/scheduled-integration-service.js";
+import { createOccurrenceRouter } from "./modules/occurrences/controllers/occurrence-routes.js";
+import { occurrenceDataService } from "./modules/occurrences/services/occurrence-data-service.js";
+import { createClimateOccurrenceRouter } from "./modules/climate-occurrences/controllers/climate-occurrence-routes.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -166,6 +172,10 @@ function mapIncident(row) {
 app.get("/api/health", (_request, response) => {
   response.json({ ok: true, service: "painel-alerta-api" });
 });
+
+app.use("/api", createIntegrationRouter({ requireAdminAuth }));
+app.use("/api", createOccurrenceRouter({ requireAdminAuth, requireIntId }));
+app.use("/api", createClimateOccurrenceRouter({ requireAdminAuth, requireIntId }));
 
 app.post("/api/auth/login", loginLimiter, async (request, response, next) => {
   try {
@@ -837,6 +847,17 @@ app.post("/api/incidents", panicLimiter, async (request, response, next) => {
       firstMessage
     ]);
 
+    const classificationText = [
+      citizenName,
+      address,
+      neighborhood,
+      emergencyType,
+      firstMessage,
+    ].filter(Boolean).join(". ");
+    await occurrenceDataService.classifyIncident(result.id, classificationText, "api").catch((error) => {
+      console.error("Falha ao classificar chamado inicial:", error.message);
+    });
+
     const incident = await get("SELECT * FROM incidents WHERE id = ?", [result.id]);
     const mapped = mapIncident(incident);
     io.to("operators").emit("incident:created", mapped);
@@ -885,6 +906,21 @@ app.post("/api/incidents/:id/messages", requireIntId, messageLimiter, async (req
       [result.id]
     );
     io.to(`incident:${request.params.id}`).emit("message:created", message);
+    if (safeSender === "cidadao" && text) {
+      const incident = await get("SELECT * FROM incidents WHERE id = ?", [request.params.id]);
+      if (incident?.status === "triage") {
+        const messages = await all("SELECT text FROM messages WHERE incident_id = ? ORDER BY id ASC", [request.params.id]);
+        const classificationText = [
+          incident.citizen_name,
+          incident.address,
+          incident.emergency_type,
+          ...messages.map((item) => item.text),
+        ].filter(Boolean).join(". ");
+        await occurrenceDataService.classifyIncident(request.params.id, classificationText, "chat").catch((error) => {
+          console.error("Falha ao reclassificar conversa:", error.message);
+        });
+      }
+    }
     response.status(201).json(message);
   } catch (error) {
     next(error);
@@ -956,6 +992,21 @@ app.post("/api/incidents/:id/messages/image", requireIntId, messageLimiter, uplo
       [result.id]
     );
     io.to(`incident:${request.params.id}`).emit("message:created", message);
+    if (safeSender === "cidadao" && messageText) {
+      const incident = await get("SELECT * FROM incidents WHERE id = ?", [request.params.id]);
+      if (incident?.status === "triage") {
+        const messages = await all("SELECT text FROM messages WHERE incident_id = ? ORDER BY id ASC", [request.params.id]);
+        const classificationText = [
+          incident.citizen_name,
+          incident.address,
+          incident.emergency_type,
+          ...messages.map((item) => item.text),
+        ].filter(Boolean).join(". ");
+        await occurrenceDataService.classifyIncident(request.params.id, classificationText, "chat").catch((error) => {
+          console.error("Falha ao reclassificar conversa com imagem:", error.message);
+        });
+      }
+    }
     response.status(201).json(message);
   } catch (error) {
     next(error);
@@ -979,14 +1030,24 @@ app.use((error, _request, response, _next) => {
     response.status(400).json({ error: error.message });
     return;
   }
+  if (error.message === "Apenas imagens JPG, PNG ou WEBP sao permitidas.") {
+    response.status(400).json({ error: error.message });
+    return;
+  }
   console.error(error);
   response.status(500).json({ error: "Erro interno no painel de alerta." });
 });
 
 initializeDatabase()
+  .then(() => integrationRegistryService.seedSources())
+  .then(() => occurrenceDataService.seedTaxonomy())
   .then(() => initializeAuth())
   .then(() => {
     httpServer.listen(port, () => {
       console.log(`API do painel de alerta em http://localhost:${port}`);
+      if (process.env.INTEGRATION_SCHEDULER_ENABLED === "true") {
+        scheduledIntegrationService.start();
+        console.log("Scheduler de integracoes habilitado.");
+      }
     });
   });
