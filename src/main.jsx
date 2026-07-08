@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  AlertTriangle,
   CheckCircle2,
   Clock3,
   CloudRain,
@@ -48,6 +47,20 @@ const priorityLabels = {
   alta: "Alta",
   media: "Media"
 };
+
+const assignedTeamOptions = [
+  "Defesa Civil",
+  "Guarda Municipal",
+  "Bombeiros",
+  "Policia Militar"
+];
+
+function parseAssignedTeams(value) {
+  return String(value || "")
+    .split(",")
+    .map((team) => team.trim())
+    .filter(Boolean);
+}
 
 const cptecConditionLabels = {
   c: "Chuva",
@@ -217,7 +230,7 @@ function Login({ onSuccess }) {
   );
 }
 
-function SideMenu({ activePage, onNavigate, triageCount, openCount, onSimulatePanic, username, onLogout }) {
+function SideMenu({ activePage, onNavigate, triageCount, openCount, username, onLogout }) {
   return (
     <aside className="side-menu">
       <div>
@@ -273,10 +286,6 @@ function SideMenu({ activePage, onNavigate, triageCount, openCount, onSimulatePa
       </div>
 
       <div className="side-menu-footer">
-        <button className="panic-simulator side-panic-button" onClick={onSimulatePanic}>
-          <AlertTriangle size={18} />
-          Simular botao de panico
-        </button>
         <button className="logout-button" onClick={onLogout} title="Sair">
           <LogOut size={16} />
           <span>{username}</span>
@@ -479,7 +488,18 @@ function IncidentList({ incidents, activeId, onSelect }) {
 function ChatTriage({ incident, messages, onSend, onConfirm, onCloseAsNotEmergency, onUpdateDraft, draft }) {
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState(null);
+  const [showConfirmForm, setShowConfirmForm] = useState(false);
+  const [riskLevel, setRiskLevel] = useState(incident?.priority || "alta");
+  const [assignedTeams, setAssignedTeams] = useState(parseAssignedTeams(incident?.assignedTeam || "Defesa Civil"));
+  const [description, setDescription] = useState("");
   const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    setShowConfirmForm(false);
+    setRiskLevel(incident?.priority || "alta");
+    setAssignedTeams(parseAssignedTeams(incident?.assignedTeam || "Defesa Civil"));
+    setDescription("");
+  }, [incident?.id, incident?.priority, incident?.assignedTeam]);
 
   function handleImageSelect(event) {
     const file = event.target.files[0];
@@ -503,6 +523,22 @@ function ChatTriage({ incident, messages, onSend, onConfirm, onCloseAsNotEmergen
     if (imagePreview) URL.revokeObjectURL(imagePreview);
     setImagePreview(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  function handleConfirmSubmit(event) {
+    event.preventDefault();
+    const trimmedDescription = description.trim();
+    if (!trimmedDescription || !assignedTeams.length) return;
+    onConfirm({ priority: riskLevel, assignedTeam: assignedTeams.join(", "), description: trimmedDescription });
+  }
+
+  function toggleAssignedTeam(team) {
+    setAssignedTeams((current) => {
+      if (current.includes(team)) {
+        return current.filter((item) => item !== team);
+      }
+      return [...current, team];
+    });
   }
 
   if (!incident) {
@@ -598,20 +634,73 @@ function ChatTriage({ incident, messages, onSend, onConfirm, onCloseAsNotEmergen
       </form>
 
       <div className="triage-actions">
-        <button className="primary-action" onClick={onConfirm}>
+        <button type="button" className="primary-action" onClick={() => setShowConfirmForm(true)}>
           <Siren size={18} />
           Confirmar emergencia
         </button>
-        <button className="secondary-action" onClick={onCloseAsNotEmergency}>
+        <button type="button" className="secondary-action" onClick={onCloseAsNotEmergency}>
           <CheckCircle2 size={18} />
           Nao e emergencia
         </button>
       </div>
+
+      {showConfirmForm && (
+        <form className="confirm-emergency-form" onSubmit={handleConfirmSubmit}>
+          <label>
+            Nivel de risco
+            <select value={riskLevel} onChange={(event) => setRiskLevel(event.target.value)}>
+              {Object.entries(priorityLabels).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
+            </select>
+          </label>
+          <fieldset className="team-choice-group">
+            <legend>Entidades responsaveis</legend>
+            <div>
+              {assignedTeamOptions.map((team) => (
+                <label className="team-choice" key={team}>
+                  <input
+                    type="checkbox"
+                    checked={assignedTeams.includes(team)}
+                    onChange={() => toggleAssignedTeam(team)}
+                  />
+                  <span>{team}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <label>
+            Descricao do chamado
+            <textarea
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              placeholder="Descreva a situacao confirmada para aparecer no Kanban..."
+              maxLength={600}
+              rows={3}
+              required
+            />
+          </label>
+          <div className="confirm-emergency-actions">
+            <button type="button" className="secondary-action" onClick={() => setShowConfirmForm(false)}>
+              Cancelar
+            </button>
+            <button type="submit" className="primary-action">
+              <Siren size={18} />
+              Enviar para atendimento
+            </button>
+          </div>
+        </form>
+      )}
     </section>
   );
 }
 
 function Kanban({ incidents, onMove }) {
+  const [detailIncident, setDetailIncident] = useState(null);
+  const [detailMessages, setDetailMessages] = useState([]);
+  const [loadingDetails, setLoadingDetails] = useState(false);
+  const detailPhotos = detailMessages.filter((message) => message.imageUrl);
+
   function handleDragStart(event, incidentId) {
     event.dataTransfer.setData("text/plain", String(incidentId));
     event.dataTransfer.effectAllowed = "move";
@@ -627,6 +716,21 @@ function Kanban({ incidents, onMove }) {
     }
 
     onMove(incidentId, status);
+  }
+
+  async function openIncidentDetails(incident) {
+    setDetailIncident(incident);
+    setDetailMessages([]);
+    setLoadingDetails(true);
+
+    try {
+      const data = await request(`/api/incidents/${incident.id}/messages`);
+      setDetailMessages(data);
+    } catch {
+      setDetailMessages([]);
+    } finally {
+      setLoadingDetails(false);
+    }
   }
 
   return (
@@ -656,17 +760,23 @@ function Kanban({ incidents, onMove }) {
                       <span className={`badge ${incident.priority}`}>{priorityLabels[incident.priority]}</span>
                       <strong>{incident.emergencyType}</strong>
                     </div>
-                    <p>{incident.address}</p>
-                    <small>{incident.citizenName} - {incident.assignedTeam}</small>
-                    <select
-                      value={incident.status}
-                      onChange={(event) => onMove(incident.id, event.target.value)}
-                      aria-label="Mover chamado"
-                    >
-                      {kanbanColumns.map((option) => (
-                        <option key={option.id} value={option.id}>{option.title}</option>
+                    <div className="team-tags" aria-label="Entidades responsaveis">
+                      {parseAssignedTeams(incident.assignedTeam).map((team) => (
+                        <span key={team}>{team}</span>
                       ))}
-                    </select>
+                    </div>
+                    <p>{incident.notes || incident.address}</p>
+                    {incident.notes && <small>{incident.address}</small>}
+                    <small>{incident.citizenName}</small>
+                    <button
+                      type="button"
+                      className="open-card-button"
+                      onClick={() => openIncidentDetails(incident)}
+                      title="Abrir detalhes"
+                    >
+                      <Eye size={14} />
+                      Abrir
+                    </button>
                   </article>
                 ))}
               </div>
@@ -674,6 +784,122 @@ function Kanban({ incidents, onMove }) {
           );
         })}
       </div>
+      {detailIncident && (
+        <div className="incident-detail-overlay" role="dialog" aria-modal="true" aria-label="Detalhes do chamado">
+          <section className="incident-detail-modal">
+            <header>
+              <div>
+                <span className="eyebrow">Atendimento #{detailIncident.id}</span>
+                <h2>{detailIncident.emergencyType}</h2>
+              </div>
+              <button className="icon-action" onClick={() => setDetailIncident(null)} title="Fechar">
+                <EyeOff size={16} />
+              </button>
+            </header>
+
+            <div className="incident-detail-grid">
+              <div>
+                <span>Risco</span>
+                <strong>{priorityLabels[detailIncident.priority] || detailIncident.priority}</strong>
+              </div>
+              <div>
+                <span>Status</span>
+                <strong>{statusLabels[detailIncident.status]}</strong>
+              </div>
+              <div>
+                <span>Cidadao</span>
+                <strong>{detailIncident.citizenName}</strong>
+              </div>
+              <div>
+                <span>Telefone</span>
+                <strong>{detailIncident.phone || "Nao informado"}</strong>
+              </div>
+              <div>
+                <span>Bairro</span>
+                <strong>{detailIncident.neighborhood || "Nao informado"}</strong>
+              </div>
+              <div>
+                <span>Criado em</span>
+                <strong>{formatTime(detailIncident.createdAt)}</strong>
+              </div>
+            </div>
+
+            <section className="incident-detail-section">
+              <h3>Entidades responsaveis</h3>
+              <div className="team-tags">
+                {parseAssignedTeams(detailIncident.assignedTeam).map((team) => (
+                  <span key={team}>{team}</span>
+                ))}
+              </div>
+            </section>
+
+            <section className="incident-detail-section">
+              <h3>Descricao da situacao</h3>
+              <p>{detailIncident.notes || "Sem descricao registrada."}</p>
+            </section>
+
+            <section className="incident-detail-section">
+              <h3>Localizacao</h3>
+              <p>{detailIncident.address}</p>
+              {detailIncident.latitude != null && detailIncident.longitude != null && (
+                <a
+                  className="message-location"
+                  href={`https://www.google.com/maps?q=${detailIncident.latitude},${detailIncident.longitude}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <MapPin size={14} />
+                  Abrir no mapa ({Number(detailIncident.latitude).toFixed(5)}, {Number(detailIncident.longitude).toFixed(5)})
+                </a>
+              )}
+            </section>
+
+            <section className="incident-detail-section">
+              <h3>Fotos da conversa</h3>
+              {loadingDetails ? (
+                <p className="muted-text">Carregando fotos...</p>
+              ) : detailPhotos.length ? (
+                <div className="detail-photo-grid">
+                  {detailPhotos.map((message) => (
+                    <a href={message.imageUrl} target="_blank" rel="noopener noreferrer" key={message.id}>
+                      <img src={message.imageUrl} alt="Foto do atendimento" />
+                    </a>
+                  ))}
+                </div>
+              ) : (
+                <p className="muted-text">Nenhuma foto enviada na conversa.</p>
+              )}
+            </section>
+
+            <section className="incident-detail-section">
+              <h3>Historico do atendimento</h3>
+              {loadingDetails ? (
+                <p className="muted-text">Carregando conversa...</p>
+              ) : (
+                <div className="detail-message-list">
+                  {detailMessages.map((message) => (
+                    <article key={message.id}>
+                      <span>{message.sender === "operador" ? "Atendente" : "Cidadao"} - {formatTime(message.createdAt)}</span>
+                      {message.text && <p>{message.text}</p>}
+                      {message.latitude != null && message.longitude != null && (
+                        <a
+                          className="message-location"
+                          href={`https://www.google.com/maps?q=${message.latitude},${message.longitude}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <MapPin size={14} />
+                          Localizacao compartilhada
+                        </a>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          </section>
+        </div>
+      )}
     </section>
   );
 }
@@ -789,22 +1015,6 @@ function WeatherAnalysisPanel() {
             </div>
             <i><b style={{ width: `${humidityPressure}%` }} /></i>
           </article>
-        </div>
-      </section>
-
-      <section className="analysis-card visual-zones-card">
-        <header>
-          <h3>Mapa visual de atencao</h3>
-          <span>zonas operacionais</span>
-        </header>
-        <div className="visual-zone-strip">
-          {weather.zones.map((zone) => (
-            <article className={`visual-zone ${zone.risk}`} key={zone.name}>
-              <span>{zone.risk}</span>
-              <strong>{zone.name}</strong>
-              <p>{zone.reason}</p>
-            </article>
-          ))}
         </div>
       </section>
 
@@ -970,21 +1180,6 @@ function WeatherAnalysisPanel() {
         </div>
       </section>
 
-      <section className="analysis-card">
-        <header>
-          <h3>Zonas de atencao</h3>
-          <span>Balneario Camboriu</span>
-        </header>
-        <div className="zone-grid">
-          {weather.zones.map((zone) => (
-            <article className={`zone-card ${zone.risk}`} key={zone.name}>
-              <span>{zone.risk}</span>
-              <strong>{zone.name}</strong>
-              <p>{zone.reason}</p>
-            </article>
-          ))}
-        </div>
-      </section>
     </section>
   );
 }
@@ -1262,7 +1457,7 @@ function Dashboard({ username, onSessionExpired }) {
     setDraft("");
   }
 
-  async function handleConfirmEmergency() {
+  async function handleConfirmEmergency({ priority, assignedTeam, description }) {
     if (!activeIncident) {
       return;
     }
@@ -1271,15 +1466,17 @@ function Dashboard({ username, onSessionExpired }) {
       method: "PATCH",
       body: JSON.stringify({
         status: "open",
+        priority,
         emergencyType: activeIncident.emergencyType === "Aguardando triagem" ? "Emergencia climatica" : activeIncident.emergencyType,
-        assignedTeam: "Equipe de Seguranca"
+        assignedTeam,
+        notes: description
       })
     });
     await request(`/api/incidents/${activeIncident.id}/messages`, {
       method: "POST",
       body: JSON.stringify({
         sender: "operador",
-        text: "Chamado confirmado como emergencia. Encaminhando equipe de seguranca."
+        text: `Chamado confirmado como emergencia (${priorityLabels[priority]}) e encaminhado para ${assignedTeam}. ${description}`
       })
     });
     await loadIncidents();
@@ -1319,27 +1516,6 @@ function Dashboard({ username, onSessionExpired }) {
     await loadIncidents();
   }
 
-  async function simulatePanic() {
-    const names = ["Ana Claudia Martins", "Joao Pedro Lima", "Camila Freitas"];
-    const randomName = names[Math.floor(Math.random() * names.length)];
-    const incident = await request("/api/incidents", {
-      method: "POST",
-      body: JSON.stringify({
-        citizenName: randomName,
-        phone: "(47) 9" + Math.floor(1000 + Math.random() * 8999) + "-1200",
-        address: "Rua Dom Afonso, " + Math.floor(80 + Math.random() * 900) + " - Municipios, Balneario Camboriu",
-        latitude: -26.995 + Number(Math.random().toFixed(4)),
-        longitude: -48.64 + Number(Math.random().toFixed(4)),
-        neighborhood: "Municipios",
-        priority: "alta",
-        firstMessage: "Acionei o botao de panico. Preciso falar com a Defesa Civil."
-      })
-    });
-    await loadIncidents();
-    setActiveId(incident.id);
-    setActivePage("triage");
-  }
-
   return (
     <main className="app-shell">
       <SideMenu
@@ -1347,7 +1523,6 @@ function Dashboard({ username, onSessionExpired }) {
         onNavigate={setActivePage}
         triageCount={triageIncidents.length}
         openCount={openIncidents.length}
-        onSimulatePanic={simulatePanic}
         username={username}
         onLogout={handleLogout}
       />

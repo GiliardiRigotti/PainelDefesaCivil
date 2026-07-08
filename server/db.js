@@ -98,6 +98,211 @@ export async function initializeDatabase() {
     )
   `);
 
+  await run(`
+    CREATE TABLE IF NOT EXISTS integration_sources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      provider TEXT NOT NULL UNIQUE,
+      type TEXT NOT NULL,
+      base_url TEXT,
+      is_official INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      update_frequency_minutes INTEGER,
+      last_success_at TEXT,
+      last_error_at TEXT,
+      last_error_message TEXT,
+      status TEXT NOT NULL DEFAULT 'pending_configuration',
+      notes TEXT DEFAULT '',
+      metadata TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS external_stations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER NOT NULL,
+      source_station_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      latitude REAL,
+      longitude REAL,
+      altitude REAL,
+      city TEXT,
+      state TEXT,
+      country TEXT DEFAULT 'BR',
+      metadata TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(source_id, source_station_id),
+      FOREIGN KEY (source_id) REFERENCES integration_sources(id)
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS environmental_observations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER NOT NULL,
+      station_id INTEGER,
+      observation_type TEXT NOT NULL,
+      value REAL NOT NULL,
+      unit TEXT NOT NULL,
+      latitude REAL,
+      longitude REAL,
+      neighborhood_id TEXT,
+      observed_at TEXT NOT NULL,
+      received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      quality_flag TEXT DEFAULT 'normal',
+      raw_payload TEXT,
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(source_id, station_id, observation_type, observed_at),
+      FOREIGN KEY (source_id) REFERENCES integration_sources(id),
+      FOREIGN KEY (station_id) REFERENCES external_stations(id)
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS weather_forecasts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER NOT NULL,
+      forecast_type TEXT NOT NULL,
+      latitude REAL,
+      longitude REAL,
+      city TEXT,
+      state TEXT,
+      reference_date TEXT,
+      forecast_date TEXT NOT NULL,
+      forecast_hour TEXT,
+      condition TEXT,
+      min_temperature REAL,
+      max_temperature REAL,
+      temperature REAL,
+      rain_probability REAL,
+      rain_amount REAL,
+      wind_speed REAL,
+      wind_gust REAL,
+      humidity REAL,
+      pressure REAL,
+      uv_index REAL,
+      raw_payload TEXT,
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(source_id, forecast_type, city, forecast_date, forecast_hour),
+      FOREIGN KEY (source_id) REFERENCES integration_sources(id)
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS official_warnings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER NOT NULL,
+      external_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT,
+      type TEXT,
+      level TEXT,
+      severity TEXT,
+      area_description TEXT,
+      geometry TEXT,
+      starts_at TEXT,
+      ends_at TEXT,
+      instructions TEXT,
+      original_url TEXT,
+      raw_payload TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(source_id, external_id),
+      FOREIGN KEY (source_id) REFERENCES integration_sources(id)
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS tide_forecasts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER NOT NULL,
+      station_name TEXT,
+      latitude REAL,
+      longitude REAL,
+      forecast_date TEXT NOT NULL,
+      forecast_time TEXT,
+      height_meters REAL,
+      tide_type TEXT,
+      raw_payload TEXT,
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (source_id) REFERENCES integration_sources(id)
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS disaster_history_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER NOT NULL,
+      city TEXT,
+      state TEXT,
+      ibge_code TEXT,
+      disaster_type TEXT,
+      cobrade_code TEXT,
+      event_date TEXT,
+      recognition_date TEXT,
+      human_damages TEXT,
+      material_damages TEXT,
+      public_losses TEXT,
+      private_losses TEXT,
+      description TEXT,
+      raw_payload TEXT,
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (source_id) REFERENCES integration_sources(id)
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS land_use_layers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER NOT NULL,
+      year INTEGER,
+      class_name TEXT,
+      class_code TEXT,
+      geometry TEXT,
+      area_sqm REAL,
+      city_code TEXT,
+      metadata TEXT,
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (source_id) REFERENCES integration_sources(id)
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS data_import_jobs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_id INTEGER,
+      provider TEXT NOT NULL,
+      job_type TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      started_at TEXT,
+      finished_at TEXT,
+      records_processed INTEGER DEFAULT 0,
+      records_created INTEGER DEFAULT 0,
+      records_updated INTEGER DEFAULT 0,
+      records_failed INTEGER DEFAULT 0,
+      error_message TEXT,
+      metadata TEXT,
+      FOREIGN KEY (source_id) REFERENCES integration_sources(id)
+    )
+  `);
+
+  await run("CREATE INDEX IF NOT EXISTS idx_environmental_observations_type_time ON environmental_observations(observation_type, observed_at)");
+  await run("CREATE INDEX IF NOT EXISTS idx_weather_forecasts_city_date ON weather_forecasts(city, forecast_date)");
+  await run("CREATE INDEX IF NOT EXISTS idx_official_warnings_status_dates ON official_warnings(status, starts_at, ends_at)");
+  await run("CREATE INDEX IF NOT EXISTS idx_data_import_jobs_provider_started ON data_import_jobs(provider, started_at)");
+
   const count = await get("SELECT COUNT(*) as total FROM incidents");
   if (count.total > 0) {
     return;

@@ -158,7 +158,6 @@ button {
   text-transform: uppercase;
 }
 
-.panic-simulator,
 .primary-action,
 .secondary-action,
 .icon-action,
@@ -170,23 +169,10 @@ button {
   gap: 8px;
 }
 
-.panic-simulator {
-  background: #b42318;
-  border-radius: 6px;
-  color: #fff;
-  min-height: 44px;
-  padding: 0 16px;
-}
-
 .side-menu-footer {
   display: grid;
   gap: 10px;
   margin-top: 20px;
-}
-
-.side-panic-button {
-  justify-content: center;
-  width: 100%;
 }
 
 .logout-button {
@@ -677,6 +663,93 @@ button {
   padding: 12px 18px 18px;
 }
 
+.confirm-emergency-form {
+  border-top: 1px solid #e6ecef;
+  display: grid;
+  gap: 10px;
+  padding: 0 18px 18px;
+}
+
+.confirm-emergency-form label {
+  color: #33424d;
+  display: grid;
+  font-size: 0.82rem;
+  font-weight: 800;
+  gap: 6px;
+}
+
+.confirm-emergency-form select,
+.confirm-emergency-form input,
+.confirm-emergency-form textarea {
+  border: 1px solid #cbd5dd;
+  border-radius: 6px;
+  color: #17202a;
+  font: inherit;
+  font-weight: 400;
+  padding: 9px 10px;
+  width: 100%;
+}
+
+.confirm-emergency-form input[readonly] {
+  background: #f8fafb;
+  color: #4b5a64;
+}
+
+.confirm-emergency-form textarea {
+  min-height: 92px;
+  resize: vertical;
+}
+
+.team-choice-group {
+  border: 1px solid #dce4ea;
+  border-radius: 8px;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 10px;
+}
+
+.team-choice-group legend {
+  color: #33424d;
+  font-size: 0.82rem;
+  font-weight: 800;
+  padding: 0 4px;
+}
+
+.team-choice-group > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.team-choice {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #d9e1e6;
+  border-radius: 999px;
+  display: inline-flex;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 10px;
+}
+
+.team-choice input {
+  height: 14px;
+  width: 14px;
+}
+
+.team-choice span {
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.confirm-emergency-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
 .primary-action {
   background: #0f766e;
   border-radius: 6px;
@@ -1097,8 +1170,7 @@ button {
   background: #0f766e;
 }
 
-.climate-meter-grid span,
-.visual-zone span {
+.climate-meter-grid span {
   color: #65727d;
   font-size: 0.78rem;
   font-weight: 900;
@@ -1114,45 +1186,6 @@ button {
 .climate-meter-grid p {
   color: #4b5a64;
   margin: 6px 0 0;
-}
-
-.visual-zones-card {
-  margin: 0 14px 14px;
-}
-
-.visual-zone-strip {
-  display: grid;
-  gap: 10px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.visual-zone {
-  background: #fff;
-  border: 1px solid #e2e8ec;
-  border-left: 8px solid #15803d;
-  border-radius: 8px;
-  display: grid;
-  gap: 8px;
-  min-height: 126px;
-  padding: 12px;
-}
-
-.visual-zone.moderado {
-  border-left-color: #f59e0b;
-}
-
-.visual-zone.alto,
-.visual-zone.critico {
-  border-left-color: #b91c1c;
-}
-
-.visual-zone strong {
-  font-size: 1.05rem;
-}
-
-.visual-zone p {
-  color: #4b5a64;
-  margin: 0;
 }
 
 .climate-summary {
@@ -1253,8 +1286,7 @@ button {
 }
 
 .recommendation-list p,
-.critical-hours p,
-.zone-card p {
+.critical-hours p {
   color: #4b5a64;
   margin: 0;
 }
@@ -1578,45 +1610,6 @@ button {
   width: 10px;
 }
 
-.zone-grid {
-  display: grid;
-  gap: 10px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.zone-card {
-  background: #fff;
-  border: 1px solid #e2e8ec;
-  border-radius: 8px;
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-}
-
-.zone-card span {
-  border-radius: 999px;
-  color: #fff;
-  display: inline-flex;
-  font-size: 0.72rem;
-  font-weight: 900;
-  justify-self: start;
-  padding: 4px 8px;
-  text-transform: uppercase;
-}
-
-.zone-card.baixo span {
-  background: #15803d;
-}
-
-.zone-card.moderado span {
-  background: #b45309;
-}
-
-.zone-card.alto span,
-.zone-card.critico span {
-  background: #b91c1c;
-}
-
 .kanban-board {
   display: grid;
   gap: 12px;
@@ -1665,7 +1658,10 @@ button {
   border-radius: 8px;
   display: grid;
   gap: 9px;
+  min-height: 178px;
   padding: 12px;
+  padding-bottom: 44px;
+  position: relative;
   transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
 }
 
@@ -1690,6 +1686,10 @@ button {
   justify-content: space-between;
 }
 
+.incident-card .team-tags {
+  justify-content: flex-start;
+}
+
 .incident-card strong,
 .incident-card p,
 .incident-card small {
@@ -1705,12 +1705,160 @@ button {
   color: #65727d;
 }
 
-.incident-card select {
-  border: 1px solid #cbd5dd;
-  border-radius: 6px;
-  min-height: 38px;
-  padding: 0 8px;
+.team-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.team-tags span {
+  background: #e8f0f6;
+  border: 1px solid #c9d8e4;
+  border-radius: 999px;
+  color: #25465d;
+  font-size: 0.72rem;
+  font-weight: 900;
+  padding: 4px 8px;
+}
+
+.open-card-button {
+  align-items: center;
+  background: transparent;
+  border: 1px solid #d5dee5;
+  border-radius: 999px;
+  bottom: 10px;
+  color: #53616b;
+  display: inline-flex;
+  font-size: 0.75rem;
+  font-weight: 900;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 9px;
+  position: absolute;
+  right: 10px;
+}
+
+.open-card-button:hover {
+  background: #eef4f8;
+  color: #26343f;
+}
+
+.incident-detail-overlay {
+  align-items: center;
+  background: rgba(15, 27, 38, 0.45);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding: 24px;
+  position: fixed;
+  z-index: 20;
+}
+
+.incident-detail-modal {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 24px 80px rgba(15, 27, 38, 0.35);
+  display: grid;
+  gap: 14px;
+  max-height: min(88vh, 920px);
+  max-width: 920px;
+  overflow: auto;
+  padding: 18px;
   width: 100%;
+}
+
+.incident-detail-modal > header {
+  align-items: flex-start;
+  border-bottom: 1px solid #e6ecef;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding-bottom: 12px;
+}
+
+.incident-detail-modal h2,
+.incident-detail-section h3 {
+  margin: 0;
+}
+
+.incident-detail-modal h2 {
+  font-size: 1.35rem;
+}
+
+.incident-detail-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.incident-detail-grid div,
+.incident-detail-section {
+  background: #f8fafb;
+  border: 1px solid #e2e8ec;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.incident-detail-grid span {
+  color: #65727d;
+  display: block;
+  font-size: 0.76rem;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.incident-detail-grid strong {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.incident-detail-section {
+  display: grid;
+  gap: 8px;
+}
+
+.incident-detail-section h3 {
+  font-size: 0.95rem;
+}
+
+.incident-detail-section p {
+  color: #4b5a64;
+  margin: 0;
+}
+
+.detail-photo-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+}
+
+.detail-photo-grid img {
+  aspect-ratio: 4 / 3;
+  border-radius: 8px;
+  display: block;
+  object-fit: cover;
+  width: 100%;
+}
+
+.detail-message-list {
+  display: grid;
+  gap: 8px;
+}
+
+.detail-message-list article {
+  background: #fff;
+  border: 1px solid #e2e8ec;
+  border-radius: 8px;
+  display: grid;
+  gap: 5px;
+  padding: 9px;
+}
+
+.detail-message-list span {
+  color: #65727d;
+  font-size: 0.76rem;
+  font-weight: 900;
 }
 
 @media (max-width: 980px) {
@@ -1733,10 +1881,6 @@ button {
   .side-nav {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     margin-top: 12px;
-  }
-
-  .side-panic-button {
-    margin-top: 0;
   }
 
   .page-shell {
@@ -1763,8 +1907,7 @@ button {
   .climate-summary,
   .climate-layout,
   .official-grid,
-  .visual-zone-strip,
-  .zone-grid {
+  .incident-detail-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -1781,8 +1924,7 @@ button {
   .climate-summary,
   .climate-layout,
   .official-grid,
-  .visual-zone-strip,
-  .zone-grid,
+  .incident-detail-grid,
   .detail-grid {
     grid-template-columns: 1fr;
   }
@@ -1791,7 +1933,6 @@ button {
     flex-direction: column;
   }
 
-  .panic-simulator,
   .primary-action,
   .secondary-action {
     justify-content: center;

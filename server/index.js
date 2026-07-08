@@ -18,6 +18,8 @@ import {
   updateAdminPassword,
   verifyAdminCredentials,
 } from "./auth.js";
+import { createIntegrationRouter } from "./modules/integrations/controllers/integration-routes.js";
+import { integrationRegistryService } from "./modules/integrations/services/integration-registry-service.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -166,6 +168,8 @@ function mapIncident(row) {
 app.get("/api/health", (_request, response) => {
   response.json({ ok: true, service: "painel-alerta-api" });
 });
+
+app.use("/api", createIntegrationRouter({ requireAdminAuth }));
 
 app.post("/api/auth/login", loginLimiter, async (request, response, next) => {
   try {
@@ -984,6 +988,7 @@ app.use((error, _request, response, _next) => {
 });
 
 initializeDatabase()
+  .then(() => integrationRegistryService.seedSources())
   .then(() => initializeAuth())
   .then(() => {
     httpServer.listen(port, () => {
