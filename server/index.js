@@ -24,6 +24,7 @@ import { scheduledIntegrationService } from "./modules/integrations/services/sch
 import { createOccurrenceRouter } from "./modules/occurrences/controllers/occurrence-routes.js";
 import { occurrenceDataService } from "./modules/occurrences/services/occurrence-data-service.js";
 import { createClimateOccurrenceRouter } from "./modules/climate-occurrences/controllers/climate-occurrence-routes.js";
+import { createYouTubeRouter } from "./modules/youtube/controllers/youtube-routes.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -176,6 +177,7 @@ app.get("/api/health", (_request, response) => {
 app.use("/api", createIntegrationRouter({ requireAdminAuth }));
 app.use("/api", createOccurrenceRouter({ requireAdminAuth, requireIntId }));
 app.use("/api", createClimateOccurrenceRouter({ requireAdminAuth, requireIntId }));
+app.use("/api", createYouTubeRouter({ requireAdminAuth, requireIntId }));
 
 app.post("/api/auth/login", loginLimiter, async (request, response, next) => {
   try {

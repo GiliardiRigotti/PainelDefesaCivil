@@ -29,6 +29,8 @@ import L from "leaflet";
 import { io } from "socket.io-client";
 import "leaflet/dist/leaflet.css";
 import "./styles.css";
+import logoGoverno from "../logogoverno.png";
+import logoPrefeitura from "../logoprefeitura.png";
 
 const socket = io({ autoConnect: false, withCredentials: true });
 
@@ -189,15 +191,19 @@ const pages = {
   },
   kanban: {
     eyebrow: "Operacao de campo",
-    title: "Kanban de emergencias"
+    title: "Chamados"
   },
   occurrenceMap: {
     eyebrow: "Georreferenciamento",
     title: "Mapa de areas de risco"
   },
+  cameras: {
+    eyebrow: "Monitoramento ao vivo",
+    title: "Cameras de BC"
+  },
   climate: {
     eyebrow: "Risco hidrometeorologico",
-    title: "Monitoramento climatico"
+    title: "Monitoramento de clima"
   },
   avisos: {
     eyebrow: "Comunicacao oficial",
@@ -328,18 +334,10 @@ function Login({ onSuccess }) {
   );
 }
 
-function SideMenu({ activePage, onNavigate, triageCount, openCount, username, onLogout }) {
+function SideMenu({ activePage, onNavigate, username, onLogout }) {
   return (
     <aside className="side-menu">
       <div>
-        <div className="brand-block">
-          <ShieldAlert size={28} />
-          <div>
-            <strong>Defesa Civil</strong>
-            <span>Painel BC Digital</span>
-          </div>
-        </div>
-
         <nav className="side-nav" aria-label="Menu principal">
           <button
             className={activePage === "dashboard" ? "active" : ""}
@@ -347,7 +345,6 @@ function SideMenu({ activePage, onNavigate, triageCount, openCount, username, on
           >
             <LayoutDashboard size={20} />
             <span>Painel geral</span>
-            <em>{triageCount + openCount}</em>
           </button>
           <button
             className={activePage === "triage" ? "active" : ""}
@@ -355,23 +352,20 @@ function SideMenu({ activePage, onNavigate, triageCount, openCount, username, on
           >
             <Headset size={20} />
             <span>Botão de pânico</span>
-            <em>{triageCount}</em>
           </button>
           <button
             className={activePage === "kanban" ? "active" : ""}
             onClick={() => onNavigate("kanban")}
           >
             <Columns3 size={20} />
-            <span>Kanban</span>
-            <em>{openCount}</em>
+            <span>Chamados</span>
           </button>
           <button
             className={activePage === "climate" ? "active" : ""}
             onClick={() => onNavigate("climate")}
           >
             <CloudRain size={20} />
-            <span>Clima</span>
-            <em>6</em>
+            <span>Monitoramento de clima</span>
           </button>
           <button
             className={activePage === "occurrenceMap" ? "active" : ""}
@@ -379,6 +373,13 @@ function SideMenu({ activePage, onNavigate, triageCount, openCount, username, on
           >
             <MapPin size={20} />
             <span>Mapa de risco</span>
+          </button>
+          <button
+            className={activePage === "cameras" ? "active" : ""}
+            onClick={() => onNavigate("cameras")}
+          >
+            <Radio size={20} />
+            <span>Cameras de BC</span>
           </button>
           <button
             className={activePage === "avisos" ? "active" : ""}
@@ -400,18 +401,24 @@ function SideMenu({ activePage, onNavigate, triageCount, openCount, username, on
   );
 }
 
-function GeneralDashboard({ incidents }) {
+function GeneralDashboard({ incidents, onOpenKanban, onOpenOccurrenceMap }) {
   const [weather, setWeather] = useState(null);
+  const [riskMapStats, setRiskMapStats] = useState(null);
   const [loadingWeather, setLoadingWeather] = useState(true);
 
   async function loadWeather() {
     setLoadingWeather(true);
 
     try {
-      const data = await request("/api/weather/balneario-camboriu");
-      setWeather(data);
+      const [weatherData, occurrenceStats] = await Promise.all([
+        request("/api/weather/balneario-camboriu"),
+        request("/api/climate-occurrences/stats")
+      ]);
+      setWeather(weatherData);
+      setRiskMapStats(occurrenceStats);
     } catch (error) {
       setWeather(null);
+      setRiskMapStats(null);
     } finally {
       setLoadingWeather(false);
     }
@@ -431,6 +438,9 @@ function GeneralDashboard({ incidents }) {
   const criticalTotal = incidents.filter((incident) => incident.priority === "critica").length;
   const highTotal = incidents.filter((incident) => incident.priority === "alta").length;
   const latestIncidents = incidents.slice(0, 5);
+  const pendingRiskMapTotal = (riskMapStats?.byStatus || [])
+    .filter((item) => isPendingTriageStatus(item.status))
+    .reduce((total, item) => total + Number(item.total || 0), 0);
   const maxStatusCount = Math.max(...statusTotals.map((item) => item.count), triageTotal, 1);
   const operationLevel = weather?.riskLevel === "critico" || criticalTotal > 2
     ? "Atencao maxima"
@@ -469,12 +479,18 @@ function GeneralDashboard({ incidents }) {
           <strong>{triageTotal}</strong>
           <p>Entrada direta do botao de panico</p>
         </article>
-        <article className="dashboard-card">
+        <button type="button" className="dashboard-card dashboard-card-button" onClick={onOpenKanban}>
           <Siren size={22} />
-          <span>Emergencias ativas</span>
+          <span>Chamados ativos</span>
           <strong>{openTotal}</strong>
           <p>{criticalTotal} criticas / {highTotal} alta prioridade</p>
-        </article>
+        </button>
+        <button type="button" className="dashboard-card dashboard-card-button" onClick={onOpenOccurrenceMap}>
+          <MapPin size={22} />
+          <span>Informativos do mapa</span>
+          <strong>{pendingRiskMapTotal}</strong>
+          <p>{pendingRiskMapTotal ? "Aguardando aprovacao do operador" : "Nenhum novo informativo pendente"}</p>
+        </button>
         <article className="dashboard-card">
           <CheckCircle2 size={22} />
           <span>Encerrados</span>
@@ -867,7 +883,7 @@ function ChatTriage({ incident, messages, onSend, onConfirm, onCloseAsNotEmergen
             <textarea
               value={description}
               onChange={(event) => setDescription(event.target.value)}
-              placeholder="Descreva a situacao confirmada para aparecer no Kanban..."
+              placeholder="Descreva a situacao confirmada para aparecer nos chamados..."
               maxLength={600}
               rows={3}
               required
@@ -1831,6 +1847,148 @@ function CitizenOccurrenceForm() {
   );
 }
 
+function YouTubeLivePlayer({ videoId, title, autoplay = false, muted = true, height = 260 }) {
+  const params = new URLSearchParams({
+    autoplay: autoplay ? "1" : "0",
+    mute: muted ? "1" : "0",
+    playsinline: "1"
+  });
+
+  return (
+    <iframe
+      className="youtube-live-player"
+      title={title || "Transmissao ao vivo"}
+      src={`https://www.youtube.com/embed/${videoId}?${params.toString()}`}
+      height={height}
+      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+      allowFullScreen
+    />
+  );
+}
+
+function CamerasBCPanel() {
+  const [liveCards, setLiveCards] = useState([]);
+  const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
+
+  async function loadCamerasModule() {
+    setLoading(true);
+    try {
+      const lives = await request("/api/cameras/live");
+      setLiveCards(lives);
+      setMessage("");
+    } catch (err) {
+      setMessage(err.message || "Nao foi possivel carregar as lives dos canais configurados.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadCamerasModule();
+  }, []);
+
+  async function refreshLives() {
+    setLoading(true);
+    setMessage("");
+    try {
+      const lives = await request("/api/cameras/live");
+      setLiveCards(lives);
+    } catch (err) {
+      setMessage(err.message || "Falha ao atualizar as lives.");
+      setLoading(false);
+      return;
+    }
+    setLoading(false);
+  }
+
+  async function hideLive(live) {
+    try {
+      await request(`/api/cameras/live/${live.videoId}`, { method: "DELETE" });
+      setLiveCards((current) => current.filter((item) => item.videoId !== live.videoId));
+    } catch (err) {
+      setMessage(err.message || "Nao foi possivel excluir o card.");
+    }
+  }
+
+  async function addLive(event) {
+    event.preventDefault();
+    const trimmedUrl = youtubeUrl.trim();
+    if (!trimmedUrl) {
+      setMessage("Cole o link do video ao vivo do YouTube.");
+      return;
+    }
+    setLoading(true);
+    setMessage("");
+    try {
+      await request("/api/cameras/live", {
+        method: "POST",
+        body: JSON.stringify({ youtubeUrl: trimmedUrl })
+      });
+      setYoutubeUrl("");
+      const lives = await request("/api/cameras/live");
+      setLiveCards(lives);
+    } catch (err) {
+      setMessage(err.message || "Nao foi possivel inserir a live.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <section className="cameras-panel">
+      <header className="cameras-toolbar">
+        <div>
+          <span className="eyebrow">Canais monitorados</span>
+          <h2>Cameras de BC ao vivo</h2>
+        </div>
+        <div className="camera-toolbar-actions">
+          <form className="camera-add-form" onSubmit={addLive}>
+            <input
+              value={youtubeUrl}
+              onChange={(event) => setYoutubeUrl(event.target.value)}
+              placeholder="Cole o link da live do YouTube"
+            />
+            <button type="submit" className="primary-action" disabled={loading}>
+              Adicionar
+            </button>
+          </form>
+          <button type="button" className="secondary-action" onClick={refreshLives} disabled={loading}>
+            <RefreshCw size={16} />
+            Atualizar
+          </button>
+        </div>
+      </header>
+
+      {message && <div className="inline-warning compact">{message}</div>}
+
+      <div className="camera-result-grid live-card-grid">
+        {liveCards.length ? liveCards.map((live) => (
+          <article className="camera-result-card live-camera-card" key={live.videoId}>
+            <button type="button" className="camera-card-delete" onClick={() => hideLive(live)} title="Excluir card">
+              <X size={15} />
+            </button>
+            {live.isEmbeddable === false ? (
+              <div className="camera-embed-warning">
+                <p>Esta transmissao nao permite visualizacao incorporada.</p>
+                <a className="primary-action" href={live.youtubeUrl} target="_blank" rel="noreferrer">Abrir no YouTube</a>
+              </div>
+            ) : (
+              <YouTubeLivePlayer videoId={live.videoId} title={live.title} autoplay muted height={230} />
+            )}
+            <div>
+              <span className="camera-status aprovado">ao vivo</span>
+              <h3>{live.title || "Transmissao ao vivo"}</h3>
+              <p>{live.channelTitle || "Canal monitorado"}</p>
+            </div>
+          </article>
+        )) : <p className="muted-text">{loading ? "Carregando lives..." : "Nenhuma live ativa de Balneario Camboriu nos canais monitorados."}</p>}
+      </div>
+    </section>
+  );
+}
+
 function ClimateOccurrenceMapPanel({ standalone = false } = {}) {
   const [occurrences, setOccurrences] = useState([]);
   const [mapItems, setMapItems] = useState([]);
@@ -2169,11 +2327,15 @@ function ClimateOccurrenceMapPanel({ standalone = false } = {}) {
                   }}
                   key={item.id}
                 >
-                  <span className={`risk-chip ${String(item.riskLevel || "").toLowerCase()}`}>{item.riskLevel || "n/i"}</span>
+                  <span className="occurrence-card-topline">
+                    <span className={`risk-chip ${String(item.riskLevel || "").toLowerCase()}`}>{item.riskLevel || "n/i"}</span>
+                    <span className="occurrence-card-open-icon" title="Abrir descricao">
+                      <Eye size={15} />
+                    </span>
+                  </span>
                   <strong>{item.protocolNumber}</strong>
                   <p>{item.finalOccurrenceType || item.autoOccurrenceType}</p>
                   <small>{item.description || item.neighborhood || item.address || "Sem descricao"}</small>
-                  <span className="occurrence-card-open-label">Abrir descricao</span>
                 </button>
               )) : <p className="muted-text">Nenhuma ocorrencia publicada.</p>}
             </div>
@@ -2522,28 +2684,38 @@ function Dashboard({ username, onSessionExpired }) {
 
   return (
     <main className="app-shell">
+      <header className={`topbar ${activePage === "occurrenceMap" ? "topbar-map" : ""}`}>
+        <div className="project-header-brand">
+          <div className="project-header-logos" aria-label="Governo e Prefeitura de Balneario Camboriu">
+            <img src={logoGoverno} alt="Governo" />
+            <img src={logoPrefeitura} alt="Prefeitura de Balneario Camboriu" />
+          </div>
+          <div>
+            <strong>Painel Defesa Civil</strong>
+            <span>Balneario Camboriu - BC Digital</span>
+          </div>
+        </div>
+        <div className="project-header-context">
+          <span className="eyebrow">{pages[activePage].eyebrow}</span>
+          <h1>{pages[activePage].title}</h1>
+        </div>
+        <button className="project-header-user" onClick={handleLogout} title="Sair do painel" type="button">
+          <LogOut size={16} />
+          <span>{username}</span>
+        </button>
+      </header>
+
       <SideMenu
         activePage={activePage}
         onNavigate={setActivePage}
-        triageCount={triageIncidents.length}
-        openCount={openIncidents.length}
         username={username}
         onLogout={handleLogout}
       />
 
       <section className="page-shell">
-        <header className={`topbar ${activePage === "kanban" ? "topbar-compact" : ""} ${activePage === "occurrenceMap" ? "topbar-map" : ""}`}>
-          {activePage !== "kanban" && (
-            <div>
-              <span className="eyebrow">{pages[activePage].eyebrow}</span>
-              <h1>{pages[activePage].title}</h1>
-            </div>
-          )}
-        </header>
-
         {error && <div className="error-banner">{error}</div>}
 
-        {activePage !== "climate" && activePage !== "dashboard" && activePage !== "avisos" && activePage !== "occurrenceMap" && (
+        {activePage !== "climate" && activePage !== "dashboard" && activePage !== "avisos" && activePage !== "occurrenceMap" && activePage !== "cameras" && (
           <section className="stats-row">
             <Stat icon={MessageSquareText} label="em triagem" value={triageIncidents.length} tone="amber" />
             <Stat icon={Siren} label="criticos" value={criticalCount} tone="red" />
@@ -2553,7 +2725,11 @@ function Dashboard({ username, onSessionExpired }) {
         )}
 
         {activePage === "dashboard" ? (
-          <GeneralDashboard incidents={incidents} />
+          <GeneralDashboard
+            incidents={incidents}
+            onOpenKanban={() => setActivePage("kanban")}
+            onOpenOccurrenceMap={() => setActivePage("occurrenceMap")}
+          />
         ) : activePage === "triage" ? (
           <div className="workspace">
             <IncidentList incidents={triageIncidents} activeId={activeId} onSelect={setActiveId} />
@@ -2571,6 +2747,8 @@ function Dashboard({ username, onSessionExpired }) {
           <Kanban incidents={openIncidents} onMove={handleMove} />
         ) : activePage === "occurrenceMap" ? (
           <ClimateOccurrenceMapPanel />
+        ) : activePage === "cameras" ? (
+          <CamerasBCPanel />
         ) : activePage === "avisos" ? (
           <NoticesPanel />
         ) : (
