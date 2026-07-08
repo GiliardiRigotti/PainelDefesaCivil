@@ -77,7 +77,8 @@ Esses endpoints sao os mais uteis para o app quando ele precisa mostrar risco me
 | --- | --- | --- | --- |
 | `POST` | `/api/climate-occurrences` | Publica | Envia ocorrencia do cidadao |
 | `GET` | `/api/climate-occurrences` | Admin | Lista ocorrencias com filtros |
-| `GET` | `/api/climate-occurrences/map` | Admin | Lista pontos para o mapa |
+| `GET` | `/api/climate-occurrences/map` | Admin | Lista pontos para o mapa (inclui triagem) |
+| `GET` | `/api/climate-occurrences/public-map` | Publica | Lista pontos aprovados/em atendimento/resolvidos para o mapa do app cidadao, sem dados do cidadao nem notas internas |
 | `GET` | `/api/climate-occurrences/stats` | Admin | Estatisticas das ocorrencias |
 | `GET` | `/api/climate-occurrences/:id` | Admin | Detalhe completo da ocorrencia |
 | `PATCH` | `/api/climate-occurrences/:id/status` | Admin | Atualiza status |
@@ -116,6 +117,32 @@ O app cidadao envia `multipart/form-data` com os campos:
   "message": "Ocorrencia enviada com sucesso. A equipe responsavel fara a triagem das informacoes."
 }
 ```
+
+### Mapa publico de risco (app cidadao)
+
+`GET /api/climate-occurrences/public-map` retorna apenas ocorrencias com status `Aprovada`, `Em atendimento` ou `Resolvida` e com coordenadas validas. Cada ponto tem o formato:
+
+```json
+{
+  "id": 1,
+  "protocol_number": "CLIMA-2026-000001",
+  "category": "Alagamento",
+  "occurrence_type": "Rua alagada",
+  "risk_level": "alto",
+  "status": "Aprovada",
+  "latitude": -26.99,
+  "longitude": -48.63,
+  "address": "Rua 1500",
+  "neighborhood": "Centro",
+  "created_at": "2026-07-01T12:00:00.000Z",
+  "has_photos": true,
+  "is_emergency": false,
+  "public_note": "Equipe de drenagem acionada",
+  "affected_radius_m": 150
+}
+```
+
+Nao inclui `citizenName`, `citizenPhone`, `citizenEmail` nem `internalNotes` — esse endpoint e seguro para exibicao publica. Aceita os mesmos filtros da listagem (exceto `onlyTriage`/`includeTriage`, que sao ignorados para nao vazar ocorrencias ainda nao triadas).
 
 ### Filtros aceitos na listagem
 
@@ -304,6 +331,7 @@ O sistema usa Socket.IO para atualizacoes em tempo real.
 - `POST /api/incidents/:id/messages`
 - `POST /api/incidents/:id/messages/image`
 - `POST /api/climate-occurrences`
+- `GET /api/climate-occurrences/public-map`
 - `GET /api/weather/balneario-camboriu`
 - `GET /api/weather/sources`
 - `GET /api/weather/inmet-alerts`

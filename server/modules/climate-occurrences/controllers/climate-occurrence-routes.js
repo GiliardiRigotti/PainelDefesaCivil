@@ -67,6 +67,14 @@ export function createClimateOccurrenceRouter({ requireAdminAuth, requireIntId }
     }
   });
 
+  router.get("/climate-occurrences/public-map", async (request, response, next) => {
+    try {
+      response.json(await climateOccurrenceService.getPublicMap(request.query));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get("/climate-occurrences/stats", requireAdminAuth, async (_request, response, next) => {
     try {
       response.json(await climateOccurrenceService.getStats());

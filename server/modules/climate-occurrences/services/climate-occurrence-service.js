@@ -310,6 +310,32 @@ export class ClimateOccurrenceService {
       }));
   }
 
+  async getPublicMap(filters = {}) {
+    const { includeTriage: _ignoredIncludeTriage, ...safeFilters } = filters;
+    const rows = await this.list({ ...safeFilters, limit: safeFilters.limit || 500 });
+
+    return rows
+      .filter((item) => PUBLIC_MAP_STATUSES.includes(item.status))
+      .filter((item) => item.latitude != null && item.longitude != null)
+      .map((item) => ({
+        id: item.id,
+        protocol_number: item.protocolNumber,
+        category: item.finalCategory || item.autoCategory,
+        occurrence_type: item.finalOccurrenceType || item.autoOccurrenceType,
+        risk_level: item.riskLevel,
+        status: item.status,
+        latitude: item.latitude,
+        longitude: item.longitude,
+        address: item.address,
+        neighborhood: item.neighborhood,
+        created_at: item.createdAt,
+        has_photos: item.photos?.length ? true : false,
+        is_emergency: item.isEmergency,
+        public_note: item.publicNotes || null,
+        affected_radius_m: item.affectedRadiusM,
+      }));
+  }
+
   async addPhotos(id, files = []) {
     for (const file of files) {
       await run(
