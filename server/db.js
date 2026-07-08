@@ -435,6 +435,58 @@ export async function initializeDatabase() {
   await run("ALTER TABLE climate_occurrences ADD COLUMN updated_by TEXT").catch(() => {});
 
   await run(`
+    CREATE TABLE IF NOT EXISTS youtube_live_videos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      video_id TEXT NOT NULL UNIQUE,
+      youtube_url TEXT NOT NULL,
+      embed_url TEXT NOT NULL,
+      title TEXT,
+      description TEXT,
+      channel_id TEXT,
+      channel_title TEXT,
+      thumbnail_url TEXT,
+      published_at TEXT,
+      query_used TEXT,
+      status TEXT NOT NULL DEFAULT 'encontrado',
+      is_approved INTEGER NOT NULL DEFAULT 0,
+      is_embeddable INTEGER NOT NULL DEFAULT 0,
+      is_public INTEGER NOT NULL DEFAULT 0,
+      last_checked_at TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS live_cameras (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      youtube_live_video_id INTEGER NOT NULL UNIQUE,
+      video_id TEXT NOT NULL UNIQUE,
+      operational_name TEXT,
+      camera_type TEXT NOT NULL DEFAULT 'outro',
+      latitude REAL,
+      longitude REAL,
+      priority TEXT NOT NULL DEFAULT 'baixa',
+      institutional_description TEXT DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (youtube_live_video_id) REFERENCES youtube_live_videos(id)
+    )
+  `);
+
+  await run(`
+    CREATE TABLE IF NOT EXISTS youtube_monitored_videos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      video_id TEXT NOT NULL UNIQUE,
+      source_url TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await run(`
     CREATE TABLE IF NOT EXISTS climate_occurrence_status_history (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       occurrence_id INTEGER NOT NULL,
@@ -469,6 +521,9 @@ export async function initializeDatabase() {
   await run("CREATE INDEX IF NOT EXISTS idx_climate_occurrences_status_created ON climate_occurrences(status, created_at)");
   await run("CREATE INDEX IF NOT EXISTS idx_climate_occurrences_risk ON climate_occurrences(risk_level)");
   await run("CREATE INDEX IF NOT EXISTS idx_climate_occurrences_location ON climate_occurrences(latitude, longitude)");
+  await run("CREATE INDEX IF NOT EXISTS idx_youtube_live_videos_status ON youtube_live_videos(status, updated_at)");
+  await run("CREATE INDEX IF NOT EXISTS idx_live_cameras_active_location ON live_cameras(is_active, latitude, longitude)");
+  await run("CREATE INDEX IF NOT EXISTS idx_youtube_monitored_videos_active ON youtube_monitored_videos(is_active, updated_at)");
 
   const count = await get("SELECT COUNT(*) as total FROM incidents");
   if (count.total > 0) {
