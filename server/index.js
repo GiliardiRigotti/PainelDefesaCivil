@@ -548,8 +548,11 @@ function mapInmetSeverity(severity) {
   return { level: "baixo", score: 15 };
 }
 
-function mapInmetAlert(alert, scope) {
+function mapInmetAlert(alert, scope, { local = false } = {}) {
   const severity = mapInmetSeverity(alert.severidade);
+  // Aviso estadual que nao inclui o geocode de Balneario Camboriu entra com
+  // meio peso: sinaliza atencao regional sem elevar sozinho o indice a "alto".
+  const score = local ? severity.score : Math.round(severity.score * 0.5);
   const cityNames = String(alert.municipios || "")
     .split(",")
     .slice(0, 8)
@@ -563,7 +566,7 @@ function mapInmetAlert(alert, scope) {
     title: alert.descricao,
     severity: alert.severidade,
     level: severity.level,
-    score: severity.score,
+    score,
     startsAt: alert.inicio,
     endsAt: alert.fim,
     states: alert.estados,
@@ -594,7 +597,7 @@ async function fetchInmetAlertsRaw() {
   const activeAlerts = [...(payload.hoje || []), ...(payload.amanha || [])].filter((alert) => !alert.encerrado);
   const localAlerts = activeAlerts
     .filter((alert) => String(alert.geocodes || "").split(",").includes(balnearioCamboriuGeocode))
-    .map((alert) => mapInmetAlert(alert, "Balneario Camboriu"));
+    .map((alert) => mapInmetAlert(alert, "Balneario Camboriu", { local: true }));
   const stateAlerts = activeAlerts
     .filter((alert) => String(alert.estados || "").includes("Santa Catarina"))
     .map((alert) => mapInmetAlert(alert, "Santa Catarina"));

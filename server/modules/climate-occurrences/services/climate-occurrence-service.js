@@ -38,6 +38,10 @@ function asBoolean(value) {
   return value === 1 || value === true;
 }
 
+function normalizeRiskLevel(value) {
+  return value ? String(value).trim().toLowerCase() : value || null;
+}
+
 function riskToPriority(risk) {
   if (risk === "Critico") return "critica";
   if (risk === "Alto") return "alta";
@@ -69,7 +73,7 @@ function mapOccurrence(row, photos = []) {
     autoOccurrenceType: row.auto_occurrence_type,
     finalCategory: row.final_category,
     finalOccurrenceType: row.final_occurrence_type,
-    riskLevel: row.risk_level,
+    riskLevel: normalizeRiskLevel(row.risk_level),
     perceivedUrgency: row.perceived_urgency,
     responsibleAgency: row.responsible_agency,
     supportAgencies: parseJson(row.support_agencies),
@@ -225,8 +229,8 @@ export class ClimateOccurrenceService {
       params.push(filters.status);
     }
     if (filters.riskLevel) {
-      clauses.push("risk_level = ?");
-      params.push(filters.riskLevel);
+      clauses.push("LOWER(risk_level) = ?");
+      params.push(normalizeRiskLevel(filters.riskLevel));
     }
     if (filters.type || filters.category) {
       clauses.push("(final_category LIKE ? OR final_occurrence_type LIKE ? OR auto_category LIKE ?)");
@@ -242,7 +246,7 @@ export class ClimateOccurrenceService {
       params.push(filters.responsibleAgency, `%${filters.responsibleAgency}%`);
     }
     if (filters.onlyCritical === "true" || filters.onlyCritical === true) {
-      clauses.push("risk_level = 'Critico'");
+      clauses.push("LOWER(risk_level) = 'critico'");
     }
     if (filters.onlyTriage === "true" || filters.onlyTriage === true) {
       clauses.push("status IN ('Pendente de triagem', 'Recebida', 'Aguardando triagem', 'Em triagem')");
@@ -386,7 +390,7 @@ export class ClimateOccurrenceService {
       [
         payload.finalCategory || payload.category || current.finalCategory,
         payload.finalOccurrenceType || payload.occurrenceType || current.finalOccurrenceType,
-        payload.riskLevel || current.riskLevel,
+        normalizeRiskLevel(payload.riskLevel) || current.riskLevel,
         payload.responsibleAgency || current.responsibleAgency,
         stringify(payload.supportAgencies || current.supportAgencies),
         payload.assignedTo || payload.responsibleAgency || current.assignedTo,
@@ -402,7 +406,7 @@ export class ClimateOccurrenceService {
     const current = await this.getById(id, { includePrivate: true });
     if (!current) return null;
 
-    const riskLevel = payload.riskLevel || current.riskLevel;
+    const riskLevel = normalizeRiskLevel(payload.riskLevel) || current.riskLevel;
     const occurrenceType = payload.finalOccurrenceType || payload.occurrenceType || current.finalOccurrenceType || current.autoOccurrenceType;
     const category = payload.finalCategory || payload.category || current.finalCategory || current.autoCategory;
     const responsibleAgency = payload.responsibleAgency || current.responsibleAgency;

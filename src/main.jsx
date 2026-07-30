@@ -9,7 +9,6 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  Headset,
   ImagePlus,
   LayoutDashboard,
   LogOut,
@@ -236,10 +235,15 @@ function formatForecastDate(value) {
     return `${day}/${month}`;
   }
 
+  const parsed = new Date(`${value}T12:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return "Data indisponivel";
+  }
+
   return new Intl.DateTimeFormat("pt-BR", {
     day: "2-digit",
     month: "2-digit"
-  }).format(new Date(`${value}T12:00:00`));
+  }).format(parsed);
 }
 
 async function request(path, options) {
@@ -347,13 +351,6 @@ function SideMenu({ activePage, onNavigate, username, onLogout }) {
             <span>Painel geral</span>
           </button>
           <button
-            className={activePage === "triage" ? "active" : ""}
-            onClick={() => onNavigate("triage")}
-          >
-            <Headset size={20} />
-            <span>Botão de pânico</span>
-          </button>
-          <button
             className={activePage === "kanban" ? "active" : ""}
             onClick={() => onNavigate("kanban")}
           >
@@ -432,16 +429,15 @@ function GeneralDashboard({ incidents, onOpenKanban, onOpenOccurrenceMap }) {
     ...column,
     count: incidents.filter((incident) => incident.status === column.id).length
   }));
-  const triageTotal = incidents.filter((incident) => incident.status === "triage").length;
   const openTotal = incidents.filter((incident) => ["open", "dispatched", "in_progress"].includes(incident.status)).length;
   const resolvedTotal = incidents.filter((incident) => incident.status === "resolved").length;
   const criticalTotal = incidents.filter((incident) => incident.priority === "critica").length;
   const highTotal = incidents.filter((incident) => incident.priority === "alta").length;
-  const latestIncidents = incidents.slice(0, 5);
+  const latestIncidents = incidents.filter((incident) => incident.status !== "triage").slice(0, 5);
   const pendingRiskMapTotal = (riskMapStats?.byStatus || [])
     .filter((item) => isPendingTriageStatus(item.status))
     .reduce((total, item) => total + Number(item.total || 0), 0);
-  const maxStatusCount = Math.max(...statusTotals.map((item) => item.count), triageTotal, 1);
+  const maxStatusCount = Math.max(...statusTotals.map((item) => item.count), 1);
   const operationLevel = weather?.riskLevel === "critico" || criticalTotal > 2
     ? "Atencao maxima"
     : weather?.riskLevel === "alto" || openTotal > 3
@@ -473,12 +469,6 @@ function GeneralDashboard({ incidents, onOpenKanban, onOpenOccurrenceMap }) {
           <strong>{weather?.riskScore ?? "--"}</strong>
           <p>{weather?.riskText ?? "Aguardando atualizacao"}</p>
         </article>
-        <article className="dashboard-card">
-          <MessageSquareText size={22} />
-          <span>Chamados em triagem</span>
-          <strong>{triageTotal}</strong>
-          <p>Entrada direta do botao de panico</p>
-        </article>
         <button type="button" className="dashboard-card dashboard-card-button" onClick={onOpenKanban}>
           <Siren size={22} />
           <span>Chamados ativos</span>
@@ -503,14 +493,9 @@ function GeneralDashboard({ incidents, onOpenKanban, onOpenOccurrenceMap }) {
         <section className="analysis-card">
           <header>
             <h3>Fluxo operacional</h3>
-            <span>Triagem ao campo</span>
+            <span>Da abertura ao encerramento</span>
           </header>
           <div className="flow-bars">
-            <div>
-              <span>Triagem</span>
-              <strong>{triageTotal}</strong>
-              <i style={{ width: `${(triageTotal / maxStatusCount) * 100}%` }} />
-            </div>
             {statusTotals.map((item) => (
               <div key={item.id}>
                 <span>{item.title}</span>
@@ -1166,6 +1151,9 @@ function WeatherAnalysisPanel() {
   const windPressure = Math.min((Number(weather.totals.maxGust) / 90) * 100, 100);
   const humidityPressure = Math.min(Number(weather.current.humidity), 100);
   const riskRotation = Math.min(Math.max(Number(weather.riskScore), 0), 100) * 1.8 - 90;
+  const cptecValidForecasts = (weather.sources?.cptecForecast?.forecasts || []).filter(
+    (forecast) => forecast.date && forecast.date !== "null" && !Number.isNaN(new Date(`${forecast.date}T12:00:00`).getTime())
+  );
 
   return (
     <section className="climate-panel">
@@ -1320,9 +1308,9 @@ function WeatherAnalysisPanel() {
 
           <article className="forecast-card">
             <span>Previsao CPTEC/INPE</span>
-            {weather.sources?.cptecForecast?.forecasts?.length ? (
+            {cptecValidForecasts.length ? (
               <div className="forecast-list">
-                {weather.sources.cptecForecast.forecasts.slice(0, 4).map((forecast) => (
+                {cptecValidForecasts.slice(0, 4).map((forecast) => (
                   <div key={forecast.date}>
                     <strong>{formatForecastDate(forecast.date)}</strong>
                     <span>{cptecConditionLabels[forecast.conditionCode] || forecast.conditionCode || "Sem codigo"}</span>
