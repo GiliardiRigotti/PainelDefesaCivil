@@ -434,6 +434,16 @@ export async function initializeDatabase() {
   await run("ALTER TABLE climate_occurrences ADD COLUMN approved_at TEXT").catch(() => {});
   await run("ALTER TABLE climate_occurrences ADD COLUMN updated_by TEXT").catch(() => {});
 
+  // Normaliza risk_level para a forma oficial ("Baixo", "Medio", "Alto", "Critico").
+  // Gravacoes em caixa mista dividiam o GROUP BY das estatisticas em dois baldes
+  // e quebravam o casamento do <select> de risco na triagem do mapa. Idempotente.
+  for (const level of ["Baixo", "Medio", "Alto", "Critico"]) {
+    await run(
+      "UPDATE climate_occurrences SET risk_level = ? WHERE LOWER(risk_level) = LOWER(?) AND risk_level <> ?",
+      [level, level, level]
+    ).catch(() => {});
+  }
+
   await run(`
     CREATE TABLE IF NOT EXISTS youtube_live_videos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -38,8 +38,35 @@ function asBoolean(value) {
   return value === 1 || value === true;
 }
 
-function normalizeRiskLevel(value) {
-  return value ? String(value).trim().toLowerCase() : value || null;
+// Forma oficial do nivel de risco, igual a `officialRiskOptions` do painel.
+// O <select> da triagem do mapa compara por valor exato, entao normalizar para
+// minusculas quebrava o casamento e exibia a primeira opcao no lugar do risco real.
+export const OFFICIAL_RISK_LEVELS = ["Baixo", "Medio", "Alto", "Critico"];
+
+function riskLevelKey(value) {
+  return String(value)
+    .trim()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+const riskLevelByKey = new Map(OFFICIAL_RISK_LEVELS.map((level) => [riskLevelKey(level), level]));
+
+// Aceita qualquer caixa ou acentuacao ("critico", "CRITICO", "Critico") e devolve
+// sempre a forma oficial. Valor fora do conjunto volta apenas aparado, para nao
+// inventar um nivel que o operador nao escolheu.
+export function normalizeRiskLevel(value) {
+  if (value === null || value === undefined) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  return riskLevelByKey.get(riskLevelKey(raw)) || raw;
+}
+
+// Chave de comparacao para o SQL, que ainda encontra linhas legadas em caixa mista.
+function riskLevelFilter(value) {
+  const normalized = normalizeRiskLevel(value);
+  return normalized ? riskLevelKey(normalized) : null;
 }
 
 function riskToPriority(risk) {
@@ -181,7 +208,7 @@ export class ClimateOccurrenceService {
         classification.ocorrencia,
         classification.categoria,
         classification.ocorrencia,
-        classification.risco,
+        normalizeRiskLevel(classification.risco),
         payload.perceivedUrgency || "",
         classification.responsavel_principal,
         stringify(classification.orgaos_apoio),
@@ -230,7 +257,7 @@ export class ClimateOccurrenceService {
     }
     if (filters.riskLevel) {
       clauses.push("LOWER(risk_level) = ?");
-      params.push(normalizeRiskLevel(filters.riskLevel));
+      params.push(riskLevelFilter(filters.riskLevel));
     }
     if (filters.type || filters.category) {
       clauses.push("(final_category LIKE ? OR final_occurrence_type LIKE ? OR auto_category LIKE ?)");
@@ -489,7 +516,7 @@ export class ClimateOccurrenceService {
       [
         classification.categoria,
         classification.ocorrencia,
-        classification.risco,
+        normalizeRiskLevel(classification.risco),
         classification.responsavel_principal,
         stringify(classification.orgaos_apoio),
         stringify(classification.palavras_identificadas),
@@ -540,7 +567,12 @@ export class ClimateOccurrenceService {
 
   async getStats() {
     const byStatus = await all("SELECT status, COUNT(*) as total FROM climate_occurrences GROUP BY status ORDER BY status");
-    const byRisk = await all("SELECT risk_level as riskLevel, COUNT(*) as total FROM climate_occurrences GROUP BY risk_level ORDER BY risk_level");
+    // Agrupa ignorando caixa para nao dividir "Alto" e "alto" em dois baldes,
+    // e devolve o rotulo ja na forma oficial.
+    const byRiskRows = await all(
+      "SELECT risk_level as riskLevel, COUNT(*) as total FROM climate_occurrences GROUP BY LOWER(risk_level) ORDER BY LOWER(risk_level)"
+    );
+    const byRisk = byRiskRows.map((row) => ({ ...row, riskLevel: normalizeRiskLevel(row.riskLevel) }));
     const byNeighborhood = await all("SELECT neighborhood, COUNT(*) as total FROM climate_occurrences GROUP BY neighborhood ORDER BY total DESC LIMIT 12");
     return { byStatus, byRisk, byNeighborhood, generatedAt: new Date().toISOString() };
   }
