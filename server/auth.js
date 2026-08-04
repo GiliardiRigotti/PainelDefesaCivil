@@ -91,7 +91,10 @@ export function setSessionCookie(response, token) {
   response.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    // Segue o protocolo real da requisicao (via X-Forwarded-Proto do proxy).
+    // Fixar em NODE_ENV=production marcava o cookie como Secure mesmo servindo
+    // HTTP, e o navegador descartava a sessao logo apos o login.
+    secure: response.req.secure,
     maxAge: SESSION_TTL_SECONDS * 1000,
     path: "/",
   });

@@ -47,6 +47,9 @@ const upload = multer({
 });
 
 const app = express();
+// Um salto de proxy (o Apache na frente). Sem isso, req.secure ignora o
+// X-Forwarded-Proto e os rate limiters agrupam todos os clientes no IP do proxy.
+app.set("trust proxy", 1);
 const httpServer = createServer(app);
 const io = new SocketServer(httpServer, {
   cors: { origin: "*" }
