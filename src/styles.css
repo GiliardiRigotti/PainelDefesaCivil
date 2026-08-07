@@ -1109,6 +1109,116 @@ button {
   padding: 12px 18px;
 }
 
+.inline-success {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 6px;
+  color: #166534;
+  font-weight: 800;
+  padding: 10px 12px;
+}
+
+.inline-success.compact {
+  font-size: 0.78rem;
+  padding: 8px 10px;
+}
+
+/* As notas do chamado vem em uma linha por informacao. */
+.incident-notes {
+  white-space: pre-line;
+}
+
+/* Fica visivel mesmo com o modal rolado; precisa de fundo proprio para o
+   conteudo nao passar por baixo. */
+.users-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.agent-form {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+}
+
+.agent-form label,
+.agent-form-field {
+  color: #33424d;
+  display: grid;
+  font-size: 0.8rem;
+  font-weight: 900;
+  gap: 6px;
+}
+
+.agent-form input,
+.agent-form-field input {
+  border: 1px solid #cbd5dd;
+  border-radius: 6px;
+  color: #17202a;
+  font: inherit;
+  font-weight: 400;
+  padding: 9px 10px;
+  width: 100%;
+}
+
+.agent-form-actions {
+  align-self: end;
+}
+
+.user-list {
+  display: grid;
+  gap: 10px;
+}
+
+.user-row {
+  align-items: center;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 12px 14px;
+}
+
+.user-row.inactive {
+  opacity: 0.6;
+}
+
+.user-identity {
+  display: grid;
+  gap: 2px;
+}
+
+.user-identity small {
+  color: #5c6b78;
+}
+
+.user-tags,
+.user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reset-password-modal {
+  max-width: 520px;
+}
+
+.incident-detail-actions {
+  background: #fff;
+  border-top: 1px solid #e2e8f0;
+  bottom: -18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+  margin: 0 -18px -18px;
+  padding: 14px 18px;
+  position: sticky;
+}
+
 .climate-visual-board {
   display: grid;
   gap: 14px;
@@ -1528,6 +1638,12 @@ button {
 
 .inmet-alert.critico {
   border-left-color: #7f1d1d;
+}
+
+/* Aviso que cita Santa Catarina mas nao lista o municipio: contexto regional,
+   nao alerta para a cidade. Entra apagado para nao competir com os locais. */
+.inmet-alert.regional {
+  opacity: 0.62;
 }
 
 .inmet-alert div {
@@ -2617,6 +2733,81 @@ button {
   font-weight: 400;
   padding: 9px 10px;
   width: 100%;
+}
+
+.risk-area-section {
+  display: grid;
+  gap: 12px;
+}
+
+.risk-area-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+
+.risk-area-meta span {
+  color: #5c6b78;
+  display: block;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+}
+
+.risk-area-form {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.risk-area-form label,
+.risk-area-note {
+  color: #33424d;
+  display: grid;
+  font-size: 0.8rem;
+  font-weight: 900;
+  gap: 6px;
+}
+
+.risk-area-form select,
+.risk-area-form input,
+.risk-area-note textarea {
+  border: 1px solid #cbd5dd;
+  border-radius: 6px;
+  color: #17202a;
+  font: inherit;
+  font-weight: 400;
+  padding: 9px 10px;
+  width: 100%;
+}
+
+.risk-area-toggle {
+  align-items: flex-start;
+  background: #f4f7fa;
+  border: 1px solid #cbd5dd;
+  border-radius: 6px;
+  color: #33424d;
+  display: flex;
+  font-size: 0.8rem;
+  font-weight: 900;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.risk-area-toggle input {
+  accent-color: #0357a0;
+  height: 16px;
+  margin-top: 2px;
+  width: 16px;
+}
+
+.risk-area-toggle span {
+  display: grid;
+  gap: 3px;
+}
+
+.risk-area-toggle small {
+  color: #5c6b78;
+  font-weight: 400;
 }
 
 .occurrence-triage-actions {

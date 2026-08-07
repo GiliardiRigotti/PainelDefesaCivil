@@ -34,12 +34,21 @@ function parseMultipartBody(body) {
   };
 }
 
-export function createClimateOccurrenceRouter({ requireAdminAuth, requireIntId }) {
+export function createClimateOccurrenceRouter({ requireAdminAuth, requireIntId, createIncidentFromOccurrence }) {
   const router = express.Router();
 
   router.post("/climate-occurrences", photoUpload.array("photos", 5), async (request, response, next) => {
     try {
       const occurrence = await climateOccurrenceService.create(parseMultipartBody(request.body), request.files || []);
+
+      // Todo envio do app abre chamado. Uma falha aqui nao pode fazer o cidadao
+      // perder a ocorrencia, que ja esta gravada com fotos e protocolo.
+      if (createIncidentFromOccurrence) {
+        await createIncidentFromOccurrence(occurrence, "app").catch((error) => {
+          console.error("Falha ao abrir chamado da ocorrencia:", error.message);
+        });
+      }
+
       response.status(201).json({
         id: occurrence.id,
         protocolNumber: occurrence.protocolNumber,

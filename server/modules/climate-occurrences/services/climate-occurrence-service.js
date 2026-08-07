@@ -69,7 +69,7 @@ function riskLevelFilter(value) {
   return normalized ? riskLevelKey(normalized) : null;
 }
 
-function riskToPriority(risk) {
+export function riskToPriority(risk) {
   if (risk === "Critico") return "critica";
   if (risk === "Alto") return "alta";
   return "media";
@@ -479,6 +479,59 @@ export class ClimateOccurrenceService {
       ]
     );
     await this.addStatusHistory(id, current.status, "Aprovada", changedBy, payload.operatorNote || "Ocorrencia aprovada para exibicao no mapa de risco.");
+    return this.getById(id, { includePrivate: true });
+  }
+
+  // Avaliacao feita pelo agente de dentro do chamado: ele define a periculosidade
+  // e decide se a ocorrencia vai ou nao para o mapa publico. Despublicar devolve
+  // a ocorrencia para a fila de triagem, preservando o risco ja avaliado.
+  async applyRiskAssessment(id, payload, changedBy = "operador") {
+    const riskLevel = normalizeRiskLevel(payload.riskLevel);
+    if (!riskLevel || !OFFICIAL_RISK_LEVELS.includes(riskLevel)) {
+      const error = new Error("Informe um grau de periculosidade valido.");
+      error.status = 400;
+      throw error;
+    }
+
+    if (payload.publishOnMap) {
+      return this.approve(id, { ...payload, riskLevel }, changedBy);
+    }
+
+    const current = await this.getById(id, { includePrivate: true });
+    if (!current) return null;
+
+    const wasPublished = PUBLIC_MAP_STATUSES.includes(current.status);
+    const status = wasPublished ? "Em triagem" : current.status;
+    const occurrenceType =
+      payload.occurrenceType || current.finalOccurrenceType || current.autoOccurrenceType;
+    const affectedRadiusM = payload.affectedRadiusM ? Number(payload.affectedRadiusM) : null;
+
+    await run(
+      `UPDATE climate_occurrences
+       SET risk_level = ?, final_occurrence_type = ?, internal_notes = ?, affected_radius_m = ?,
+           status = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [
+        riskLevel,
+        occurrenceType,
+        payload.operatorNote || current.internalNotes,
+        Number.isFinite(affectedRadiusM) && affectedRadiusM > 0 ? Math.round(affectedRadiusM) : null,
+        status,
+        changedBy,
+        id,
+      ]
+    );
+
+    await this.addStatusHistory(
+      id,
+      current.status,
+      status,
+      changedBy,
+      wasPublished
+        ? "Ocorrencia retirada do mapa publico pelo chamado."
+        : `Periculosidade avaliada como ${riskLevel} pelo chamado, sem publicacao no mapa.`
+    );
+
     return this.getById(id, { includePrivate: true });
   }
 

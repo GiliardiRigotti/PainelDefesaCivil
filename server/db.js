@@ -86,6 +86,12 @@ export async function initializeDatabase() {
   await run("ALTER TABLE messages ADD COLUMN latitude REAL").catch(() => {});
   await run("ALTER TABLE messages ADD COLUMN longitude REAL").catch(() => {});
 
+  // Chamado gerado a partir da aprovacao de uma ocorrencia climatica no mapa.
+  await run("ALTER TABLE incidents ADD COLUMN climate_occurrence_id INTEGER").catch(() => {});
+  await run(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_incidents_climate_occurrence ON incidents(climate_occurrence_id) WHERE climate_occurrence_id IS NOT NULL"
+  ).catch(() => {});
+
   await run(`
     CREATE TABLE IF NOT EXISTS notices (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -535,59 +541,7 @@ export async function initializeDatabase() {
   await run("CREATE INDEX IF NOT EXISTS idx_live_cameras_active_location ON live_cameras(is_active, latitude, longitude)");
   await run("CREATE INDEX IF NOT EXISTS idx_youtube_monitored_videos_active ON youtube_monitored_videos(is_active, updated_at)");
 
-  const count = await get("SELECT COUNT(*) as total FROM incidents");
-  if (count.total > 0) {
-    return;
-  }
-
-  const first = await run(
-    `INSERT INTO incidents
-      (citizen_name, phone, address, latitude, longitude, neighborhood, status, priority, emergency_type, assigned_team, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      "Marina dos Santos",
-      "(47) 99928-0412",
-      "Rua 1500, 342 - Centro, Balneario Camboriu",
-      -26.9906,
-      -48.6354,
-      "Centro",
-      "triage",
-      "critica",
-      "Possivel alagamento",
-      "Defesa Civil",
-      "Acionamento feito pelo botao de panico do app BC Digital."
-    ]
-  );
-
-  const second = await run(
-    `INSERT INTO incidents
-      (citizen_name, phone, address, latitude, longitude, neighborhood, status, priority, emergency_type, assigned_team, notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      "Rafael Oliveira",
-      "(47) 98810-7721",
-      "Avenida Atlantica, 1888 - Barra Sul, Balneario Camboriu",
-      -27.0012,
-      -48.6159,
-      "Barra Sul",
-      "open",
-      "alta",
-      "Queda de arvore",
-      "Equipe de Seguranca",
-      "Risco de obstrucao de via durante temporal."
-    ]
-  );
-
-  await run(
-    "INSERT INTO messages (incident_id, sender, text) VALUES (?, ?, ?)",
-    [first.id, "cidadao", "Apertei o botao de panico. A agua esta entrando na minha casa."]
-  );
-  await run(
-    "INSERT INTO messages (incident_id, sender, text) VALUES (?, ?, ?)",
-    [first.id, "operador", "Defesa Civil na escuta. Voce esta em local seguro agora?"]
-  );
-  await run(
-    "INSERT INTO messages (incident_id, sender, text) VALUES (?, ?, ?)",
-    [second.id, "cidadao", "Uma arvore caiu perto da avenida e tem fios no chao."]
-  );
+  // Sem chamados de exemplo: o painel comeca vazio e so recebe o que vem do
+  // formulario de risco do app. As conversas de demonstracao tambem sairam,
+  // porque o atendimento por chat foi descontinuado.
 }

@@ -10,12 +10,22 @@ import { Server as SocketServer } from "socket.io";
 import { all, get, initializeDatabase, run } from "./db.js";
 import {
   clearSessionCookie,
+  countActiveAdmins,
+  createUser,
+  findConflict,
   getSessionFromCookieHeader,
+  getUserById,
   initializeAuth,
+  isValidCpf,
+  isValidEmail,
+  listUsers,
+  normalizeCpf,
   requireAdminAuth,
+  requireAdminRole,
   setSessionCookie,
   signSessionToken,
   updateAdminPassword,
+  updateUser,
   verifyAdminCredentials,
 } from "./auth.js";
 import { createIntegrationRouter } from "./modules/integrations/controllers/integration-routes.js";
@@ -24,6 +34,7 @@ import { scheduledIntegrationService } from "./modules/integrations/services/sch
 import { createOccurrenceRouter } from "./modules/occurrences/controllers/occurrence-routes.js";
 import { occurrenceDataService } from "./modules/occurrences/services/occurrence-data-service.js";
 import { createClimateOccurrenceRouter } from "./modules/climate-occurrences/controllers/climate-occurrence-routes.js";
+import { climateOccurrenceService, riskToPriority } from "./modules/climate-occurrences/services/climate-occurrence-service.js";
 import { createYouTubeRouter } from "./modules/youtube/controllers/youtube-routes.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -165,9 +176,76 @@ function mapIncident(row) {
     emergencyType: row.emergency_type,
     assignedTeam: row.assigned_team,
     notes: row.notes,
+    climateOccurrenceId: row.climate_occurrence_id ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
+}
+
+// Toda ocorrencia enviada pelo app abre um chamado de campo. Nasce em 'open' e
+// sem thread de mensagens, porque o atendimento por chat foi descontinuado — a
+// prioridade aqui e so o palpite da classificacao automatica, ate o agente
+// definir a periculosidade pelo proprio chamado.
+async function createIncidentFromClimateOccurrence(occurrence, origin = "app") {
+  const existing = await get(
+    "SELECT * FROM incidents WHERE climate_occurrence_id = ?",
+    [occurrence.id]
+  );
+  if (existing) return mapIncident(existing);
+
+  const riskLevel = occurrence.riskLevel || occurrence.finalRiskLevel;
+  const occurrenceType =
+    occurrence.finalOccurrenceType || occurrence.autoOccurrenceType || "Ocorrencia climatica";
+  // Uma linha por informacao, cada uma terminada em ponto: o relato do cidadao
+  // raramente vem pontuado e emendava na frase seguinte.
+  const sentence = (value) => {
+    const text = String(value).trim();
+    return /[.!?]$/.test(text) ? text : `${text}.`;
+  };
+  const notes = [
+    `Ocorrencia ${occurrence.protocolNumber} registrada pelo ${origin} do BC Digital.`,
+    occurrence.description ? `Relato do cidadao: ${sentence(occurrence.description)}` : "",
+    occurrence.referencePoint ? `Referencia: ${sentence(occurrence.referencePoint)}` : "",
+    occurrence.perceivedUrgency ? `Urgencia informada: ${sentence(occurrence.perceivedUrgency)}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const result = await run(
+    `INSERT INTO incidents
+      (citizen_name, phone, address, latitude, longitude, neighborhood, source, status, priority,
+       emergency_type, assigned_team, notes, climate_occurrence_id)
+      VALUES (?, ?, ?, ?, ?, ?, 'Formulario de risco', 'open', ?, ?, ?, ?, ?)`,
+    [
+      occurrence.citizenName || "Cidadao nao identificado",
+      occurrence.citizenPhone || "",
+      // O formulario do app envia ponto no mapa, nem sempre endereco escrito.
+      occurrence.address ||
+        occurrence.referencePoint ||
+        (Number.isFinite(Number(occurrence.latitude))
+          ? `GPS ${Number(occurrence.latitude).toFixed(5)}, ${Number(occurrence.longitude).toFixed(5)}`
+          : "Local nao informado"),
+      occurrence.latitude ?? null,
+      occurrence.longitude ?? null,
+      occurrence.neighborhood || "",
+      riskToPriority(riskLevel),
+      occurrenceType,
+      occurrence.responsibleAgency || "Defesa Civil",
+      notes,
+      occurrence.id,
+    ]
+  );
+
+  await occurrenceDataService
+    .classifyIncident(result.id, [occurrenceType, occurrence.description].filter(Boolean).join(". "), "api")
+    .catch((error) => {
+      console.error("Falha ao classificar chamado da ocorrencia:", error.message);
+    });
+
+  const incident = await get("SELECT * FROM incidents WHERE id = ?", [result.id]);
+  const mapped = mapIncident(incident);
+  io.to("operators").emit("incident:created", mapped);
+  return mapped;
 }
 
 app.get("/api/health", (_request, response) => {
@@ -176,7 +254,14 @@ app.get("/api/health", (_request, response) => {
 
 app.use("/api", createIntegrationRouter({ requireAdminAuth }));
 app.use("/api", createOccurrenceRouter({ requireAdminAuth, requireIntId }));
-app.use("/api", createClimateOccurrenceRouter({ requireAdminAuth, requireIntId }));
+app.use(
+  "/api",
+  createClimateOccurrenceRouter({
+    requireAdminAuth,
+    requireIntId,
+    createIncidentFromOccurrence: createIncidentFromClimateOccurrence,
+  })
+);
 app.use("/api", createYouTubeRouter({ requireAdminAuth, requireIntId }));
 
 app.post("/api/auth/login", loginLimiter, async (request, response, next) => {
@@ -195,7 +280,8 @@ app.post("/api/auth/login", loginLimiter, async (request, response, next) => {
 
     const token = signSessionToken(admin);
     setSessionCookie(response, token);
-    response.json({ username: admin.username });
+    const user = await getUserById(admin.id);
+    response.json({ id: admin.id, username: admin.username, name: user?.name, role: user?.role });
   } catch (error) {
     next(error);
   }
@@ -206,8 +292,145 @@ app.post("/api/auth/logout", (_request, response) => {
   response.json({ ok: true });
 });
 
-app.get("/api/auth/me", requireAdminAuth, (request, response) => {
-  response.json({ username: request.admin.username });
+app.get("/api/auth/me", requireAdminAuth, async (request, response, next) => {
+  try {
+    const user = await getUserById(request.admin.id);
+    if (!user || !user.isActive) {
+      response.status(401).json({ error: "Sessao invalida ou usuario desativado." });
+      return;
+    }
+    response.json({ id: user.id, username: user.username, name: user.name, role: user.role });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// --- Gestao de usuarios do painel (somente admin) ---
+
+const MIN_PASSWORD_LENGTH = 8;
+
+function validateUserPayload({ name, cpf, email }) {
+  if (!String(name || "").trim()) return "Informe o nome do agente.";
+  if (!isValidCpf(cpf)) return "CPF invalido.";
+  if (!isValidEmail(email)) return "E-mail invalido.";
+  return null;
+}
+
+app.get("/api/users", requireAdminAuth, requireAdminRole, async (_request, response, next) => {
+  try {
+    response.json(await listUsers());
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post("/api/users", requireAdminAuth, requireAdminRole, async (request, response, next) => {
+  try {
+    const { name, cpf, email, password } = request.body;
+
+    const invalid = validateUserPayload({ name, cpf, email });
+    if (invalid) {
+      response.status(400).json({ error: invalid });
+      return;
+    }
+    if (String(password || "").length < MIN_PASSWORD_LENGTH) {
+      response.status(400).json({ error: `A senha deve ter ao menos ${MIN_PASSWORD_LENGTH} caracteres.` });
+      return;
+    }
+
+    const conflict = await findConflict({ cpf, email });
+    if (conflict) {
+      response.status(409).json({
+        error: normalizeCpf(conflict.cpf) === normalizeCpf(cpf)
+          ? "Ja existe um usuario com este CPF."
+          : "Ja existe um usuario com este e-mail.",
+      });
+      return;
+    }
+
+    const user = await createUser({ name: String(name).trim(), cpf, email, password: String(password) });
+    response.status(201).json(user);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.patch("/api/users/:id", requireIntId, requireAdminAuth, requireAdminRole, async (request, response, next) => {
+  try {
+    const target = await getUserById(request.params.id);
+    if (!target) {
+      response.status(404).json({ error: "Usuario nao encontrado." });
+      return;
+    }
+
+    const { name, cpf, email, isActive } = request.body;
+
+    // Valida so o que veio no corpo: o admin criado pelo .env nao tem CPF nem
+    // e-mail, e exigir os dois num PATCH de isActive o tornaria ineditavel.
+    if (name !== undefined && !String(name).trim()) {
+      response.status(400).json({ error: "Informe o nome do agente." });
+      return;
+    }
+    if (cpf !== undefined && !isValidCpf(cpf)) {
+      response.status(400).json({ error: "CPF invalido." });
+      return;
+    }
+    if (email !== undefined && !isValidEmail(email)) {
+      response.status(400).json({ error: "E-mail invalido." });
+      return;
+    }
+
+    if (cpf !== undefined || email !== undefined) {
+      const conflict = await findConflict({
+        cpf: cpf ?? target.cpf,
+        email: email ?? target.email,
+        exceptId: target.id,
+      });
+      if (conflict) {
+        response.status(409).json({ error: "CPF ou e-mail ja usado por outro usuario." });
+        return;
+      }
+    }
+
+    // Duas travas contra ficar sem administrador: ninguem se desativa, e o
+    // ultimo admin ativo nao pode ser desligado por outro caminho.
+    const deactivating = isActive === false;
+    if (deactivating && target.id === Number(request.admin.id)) {
+      response.status(400).json({ error: "Voce nao pode desativar o proprio acesso." });
+      return;
+    }
+    if (deactivating && target.role === "admin" && (await countActiveAdmins()) <= 1) {
+      response.status(400).json({ error: "E preciso manter ao menos um administrador ativo." });
+      return;
+    }
+
+    response.json(await updateUser(target.id, { name, cpf, email, isActive }));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Redefinicao pelo admin: nao pede a senha atual, justamente para o caso de
+// esquecimento. Trocar a propria senha continua em /api/auth/change-password.
+app.post("/api/users/:id/password", requireIntId, requireAdminAuth, requireAdminRole, async (request, response, next) => {
+  try {
+    const target = await getUserById(request.params.id);
+    if (!target) {
+      response.status(404).json({ error: "Usuario nao encontrado." });
+      return;
+    }
+
+    const { newPassword } = request.body;
+    if (String(newPassword || "").length < MIN_PASSWORD_LENGTH) {
+      response.status(400).json({ error: `A senha deve ter ao menos ${MIN_PASSWORD_LENGTH} caracteres.` });
+      return;
+    }
+
+    await updateAdminPassword(target.id, String(newPassword));
+    response.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.post("/api/auth/change-password", requireAdminAuth, async (request, response, next) => {
@@ -563,6 +786,9 @@ function mapInmetAlert(alert, scope, { local = false } = {}) {
     id: alert.id,
     code: alert.codigo,
     scope,
+    // Fonte da verdade sobre cobertura: a lista de geocodes do aviso, nao o campo
+    // `estados`. Um aviso pode citar Santa Catarina e nao incluir o municipio.
+    affectsCity: local,
     title: alert.descricao,
     severity: alert.severidade,
     level: severity.level,
@@ -966,6 +1192,51 @@ app.patch("/api/incidents/:id", requireIntId, requireAdminAuth, async (request, 
     const mapped = mapIncident(updated);
     io.to("operators").emit("incident:updated", mapped);
     response.json(mapped);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// O agente avalia a periculosidade e decide a publicacao no mapa sem sair do
+// chamado. A ocorrencia vinculada ja traz lat/long do formulario do app.
+app.post("/api/incidents/:id/risk-area", requireIntId, requireAdminAuth, async (request, response, next) => {
+  try {
+    const current = await get("SELECT * FROM incidents WHERE id = ?", [request.params.id]);
+    if (!current) {
+      response.status(404).json({ error: "Chamado nao encontrado." });
+      return;
+    }
+    if (!current.climate_occurrence_id) {
+      response.status(400).json({ error: "Este chamado nao tem area de risco vinculada." });
+      return;
+    }
+
+    const occurrence = await climateOccurrenceService.applyRiskAssessment(
+      current.climate_occurrence_id,
+      request.body,
+      request.admin.username
+    );
+    if (!occurrence) {
+      response.status(404).json({ error: "Ocorrencia vinculada nao encontrada." });
+      return;
+    }
+
+    // A periculosidade decidida pelo agente passa a mandar na prioridade do chamado.
+    await run(
+      `UPDATE incidents
+       SET priority = ?, emergency_type = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [
+        riskToPriority(occurrence.riskLevel),
+        occurrence.finalOccurrenceType || occurrence.autoOccurrenceType || current.emergency_type,
+        request.params.id,
+      ]
+    );
+
+    const updated = await get("SELECT * FROM incidents WHERE id = ?", [request.params.id]);
+    const mapped = mapIncident(updated);
+    io.to("operators").emit("incident:updated", mapped);
+    response.json({ incident: mapped, occurrence });
   } catch (error) {
     next(error);
   }

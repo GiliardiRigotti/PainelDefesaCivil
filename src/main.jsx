@@ -22,6 +22,8 @@ import {
   Siren,
   Thermometer,
   Trash2,
+  UserCog,
+  Users,
   X,
 } from "lucide-react";
 import L from "leaflet";
@@ -196,6 +198,10 @@ const pages = {
     eyebrow: "Georreferenciamento",
     title: "Mapa de areas de risco"
   },
+  usuarios: {
+    eyebrow: "Controle de acesso",
+    title: "Usuarios do painel"
+  },
   cameras: {
     eyebrow: "Monitoramento ao vivo",
     title: "Cameras de BC"
@@ -338,7 +344,7 @@ function Login({ onSuccess }) {
   );
 }
 
-function SideMenu({ activePage, onNavigate, username, onLogout }) {
+function SideMenu({ activePage, onNavigate, username, isAdmin, onLogout }) {
   return (
     <aside className="side-menu">
       <div>
@@ -385,6 +391,15 @@ function SideMenu({ activePage, onNavigate, username, onLogout }) {
             <Megaphone size={20} />
             <span>Avisos</span>
           </button>
+          {isAdmin && (
+            <button
+              className={activePage === "usuarios" ? "active" : ""}
+              onClick={() => onNavigate("usuarios")}
+            >
+              <Users size={20} />
+              <span>Usuarios</span>
+            </button>
+          )}
         </nav>
       </div>
 
@@ -889,11 +904,80 @@ function ChatTriage({ incident, messages, onSend, onConfirm, onCloseAsNotEmergen
   );
 }
 
+const emptyRiskDraft = { riskLevel: "", occurrenceType: "", operatorNote: "", affectedRadiusM: "", publishOnMap: false };
+
 function Kanban({ incidents, onMove }) {
   const [detailIncident, setDetailIncident] = useState(null);
   const [detailMessages, setDetailMessages] = useState([]);
   const [loadingDetails, setLoadingDetails] = useState(false);
-  const detailPhotos = detailMessages.filter((message) => message.imageUrl);
+
+  const [riskArea, setRiskArea] = useState(null);
+  const [riskDraft, setRiskDraft] = useState(emptyRiskDraft);
+  const [riskLoading, setRiskLoading] = useState(false);
+  const [riskSaving, setRiskSaving] = useState(false);
+  const [riskError, setRiskError] = useState("");
+  const [riskFeedback, setRiskFeedback] = useState("");
+
+  async function loadRiskArea(occurrenceId) {
+    setRiskLoading(true);
+    setRiskError("");
+    try {
+      const occurrence = await request(`/api/climate-occurrences/${occurrenceId}`);
+      setRiskArea(occurrence);
+      setRiskDraft({
+        riskLevel: occurrence.riskLevel || "",
+        occurrenceType: occurrence.finalOccurrenceType || occurrence.autoOccurrenceType || "",
+        operatorNote: occurrence.internalNotes || "",
+        affectedRadiusM: occurrence.affectedRadiusM || "",
+        publishOnMap: isPublishedMapStatus(occurrence.status),
+      });
+    } catch {
+      setRiskArea(null);
+      setRiskError("Nao foi possivel carregar a area de risco vinculada.");
+    } finally {
+      setRiskLoading(false);
+    }
+  }
+
+  async function saveRiskArea() {
+    if (!detailIncident) return;
+    setRiskError("");
+    setRiskFeedback("");
+
+    if (!riskDraft.riskLevel) {
+      setRiskError("Escolha o grau de periculosidade.");
+      return;
+    }
+    if (riskDraft.publishOnMap && !riskDraft.occurrenceType) {
+      setRiskError("Informe o tipo de ocorrencia para publicar no mapa.");
+      return;
+    }
+    if (riskDraft.publishOnMap && (riskArea?.latitude == null || riskArea?.longitude == null)) {
+      setRiskError("Ocorrencia sem GPS valido nao pode ir para o mapa.");
+      return;
+    }
+
+    setRiskSaving(true);
+    try {
+      const result = await request(`/api/incidents/${detailIncident.id}/risk-area`, {
+        method: "POST",
+        body: JSON.stringify(riskDraft)
+      });
+      setRiskArea(result.occurrence);
+      setDetailIncident(result.incident);
+      const published = isPublishedMapStatus(result.occurrence.status);
+      setRiskDraft((current) => ({ ...current, publishOnMap: published }));
+      setRiskFeedback(
+        published
+          ? `Avaliacao salva. Periculosidade ${result.occurrence.riskLevel} e ocorrencia publicada no mapa de risco.`
+          : `Avaliacao salva. Periculosidade ${result.occurrence.riskLevel}, sem publicacao no mapa.`
+      );
+    } catch (err) {
+      setRiskError(err.message || "Nao foi possivel salvar a avaliacao.");
+    } finally {
+      setRiskSaving(false);
+    }
+  }
 
   function handleDragStart(event, incidentId) {
     event.dataTransfer.setData("text/plain", String(incidentId));
@@ -916,6 +1000,14 @@ function Kanban({ incidents, onMove }) {
     setDetailIncident(incident);
     setDetailMessages([]);
     setLoadingDetails(true);
+    setRiskArea(null);
+    setRiskDraft(emptyRiskDraft);
+    setRiskError("");
+    setRiskFeedback("");
+
+    if (incident.climateOccurrenceId) {
+      loadRiskArea(incident.climateOccurrenceId);
+    }
 
     try {
       const data = await request(`/api/incidents/${incident.id}/messages`);
@@ -1029,7 +1121,7 @@ function Kanban({ incidents, onMove }) {
 
             <section className="incident-detail-section">
               <h3>Descricao da situacao</h3>
-              <p>{detailIncident.notes || "Sem descricao registrada."}</p>
+              <p className="incident-notes">{detailIncident.notes || "Sem descricao registrada."}</p>
             </section>
 
             <section className="incident-detail-section">
@@ -1048,23 +1140,105 @@ function Kanban({ incidents, onMove }) {
               )}
             </section>
 
-            <section className="incident-detail-section">
-              <h3>Fotos da conversa</h3>
-              {loadingDetails ? (
-                <p className="muted-text">Carregando fotos...</p>
-              ) : detailPhotos.length ? (
-                <div className="detail-photo-grid">
-                  {detailPhotos.map((message) => (
-                    <a href={message.imageUrl} target="_blank" rel="noopener noreferrer" key={message.id}>
-                      <img src={message.imageUrl} alt="Foto do atendimento" />
-                    </a>
-                  ))}
-                </div>
-              ) : (
-                <p className="muted-text">Nenhuma foto enviada na conversa.</p>
-              )}
-            </section>
+            {detailIncident.climateOccurrenceId && (
+              <section className="incident-detail-section risk-area-section">
+                <h3>Area de risco</h3>
+                {riskLoading ? (
+                  <p className="muted-text">Carregando area de risco...</p>
+                ) : !riskArea ? (
+                  <p className="muted-text">{riskError || "Area de risco nao encontrada."}</p>
+                ) : (
+                  <>
+                    <div className="risk-area-meta">
+                      <div>
+                        <span>Protocolo</span>
+                        <strong>{riskArea.protocolNumber}</strong>
+                      </div>
+                      <div>
+                        <span>No mapa publico</span>
+                        <strong>{isPublishedMapStatus(riskArea.status) ? "Publicada" : "Nao publicada"}</strong>
+                      </div>
+                    </div>
 
+                    {riskArea.photos?.length > 0 && (
+                      <div className="detail-photo-grid">
+                        {riskArea.photos.map((photo) => (
+                          <a href={photo.fileUrl} target="_blank" rel="noopener noreferrer" key={photo.id}>
+                            <img src={photo.thumbnailUrl || photo.fileUrl} alt="Foto da area de risco" />
+                          </a>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="risk-area-form">
+                      <label>
+                        Grau de periculosidade
+                        <select
+                          value={riskDraft.riskLevel}
+                          onChange={(event) => setRiskDraft((current) => ({ ...current, riskLevel: event.target.value }))}
+                        >
+                          <option value="">Selecionar</option>
+                          {officialRiskOptions.map((risk) => <option key={risk} value={risk}>{risk}</option>)}
+                        </select>
+                      </label>
+                      <label>
+                        Tipo de ocorrencia
+                        <select
+                          value={riskDraft.occurrenceType}
+                          onChange={(event) => setRiskDraft((current) => ({ ...current, occurrenceType: event.target.value }))}
+                        >
+                          <option value="">Selecionar tipo</option>
+                          {officialOccurrenceTypeOptions.map((type) => <option key={type} value={type}>{type}</option>)}
+                        </select>
+                      </label>
+                      <label>
+                        Raio afetado (m)
+                        <input
+                          type="number"
+                          min="0"
+                          value={riskDraft.affectedRadiusM}
+                          onChange={(event) => setRiskDraft((current) => ({ ...current, affectedRadiusM: event.target.value }))}
+                          placeholder="Opcional"
+                        />
+                      </label>
+                    </div>
+
+                    <label className="risk-area-note">
+                      Observacao do operador
+                      <textarea
+                        rows={2}
+                        value={riskDraft.operatorNote}
+                        onChange={(event) => setRiskDraft((current) => ({ ...current, operatorNote: event.target.value }))}
+                        placeholder="Aparece no card do pin quando publicada."
+                      />
+                    </label>
+
+                    <label className="risk-area-toggle">
+                      <input
+                        type="checkbox"
+                        checked={riskDraft.publishOnMap}
+                        onChange={(event) => setRiskDraft((current) => ({ ...current, publishOnMap: event.target.checked }))}
+                      />
+                      <span>
+                        Publicar no mapa de risco
+                        <small>
+                          {riskArea.latitude != null && riskArea.longitude != null
+                            ? `Ponto do formulario: ${Number(riskArea.latitude).toFixed(5)}, ${Number(riskArea.longitude).toFixed(5)}`
+                            : "Sem GPS valido — nao pode ser publicada."}
+                        </small>
+                      </span>
+                    </label>
+
+                    {riskError && <div className="inline-warning compact">{riskError}</div>}
+                    {riskFeedback && <div className="inline-success compact">{riskFeedback}</div>}
+                  </>
+                )}
+              </section>
+            )}
+
+            {/* Chat desativado: chamados novos nascem sem conversa. A secao so
+                aparece para os atendimentos antigos, que ainda tem historico. */}
+            {(loadingDetails || detailMessages.length > 0) && (
             <section className="incident-detail-section">
               <h3>Historico do atendimento</h3>
               {loadingDetails ? (
@@ -1091,7 +1265,248 @@ function Kanban({ incidents, onMove }) {
                 </div>
               )}
             </section>
+            )}
+
+            <footer className="incident-detail-actions">
+              {detailIncident.climateOccurrenceId && riskArea && (
+                <button type="button" className="primary-action" onClick={saveRiskArea} disabled={riskSaving}>
+                  {riskSaving ? "Salvando..." : "Salvar avaliacao"}
+                </button>
+              )}
+              <button type="button" className="secondary-action" onClick={() => setDetailIncident(null)}>
+                Fechar
+              </button>
+            </footer>
           </section>
+        </div>
+      )}
+    </section>
+  );
+}
+
+const emptyAgentDraft = { name: "", cpf: "", email: "", password: "" };
+
+function formatCpf(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return digits.length === 11
+    ? `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`
+    : digits;
+}
+
+function UsersPanel({ currentUserId }) {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [draft, setDraft] = useState(emptyAgentDraft);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [resetFor, setResetFor] = useState(null);
+  const [resetPassword, setResetPassword] = useState("");
+
+  const loadUsers = async () => {
+    setLoading(true);
+    try {
+      setUsers(await request("/api/users"));
+    } catch (err) {
+      setError(err.message || "Nao foi possivel carregar os usuarios.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadUsers();
+  }, []);
+
+  async function handleCreate(event) {
+    event.preventDefault();
+    setError("");
+    setFeedback("");
+    setSaving(true);
+    try {
+      const created = await request("/api/users", { method: "POST", body: JSON.stringify(draft) });
+      setDraft(emptyAgentDraft);
+      setFeedback(`Agente ${created.name} cadastrado. Ele entra no painel com o e-mail e a senha definidos aqui.`);
+      await loadUsers();
+    } catch (err) {
+      setError(err.message || "Nao foi possivel cadastrar o agente.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleToggleActive(user) {
+    setError("");
+    setFeedback("");
+    try {
+      await request(`/api/users/${user.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ isActive: !user.isActive })
+      });
+      setFeedback(`Acesso de ${user.name} ${user.isActive ? "desativado" : "reativado"}.`);
+      await loadUsers();
+    } catch (err) {
+      setError(err.message || "Nao foi possivel alterar o acesso.");
+    }
+  }
+
+  async function handleResetPassword(event) {
+    event.preventDefault();
+    setError("");
+    setFeedback("");
+    setSaving(true);
+    try {
+      await request(`/api/users/${resetFor.id}/password`, {
+        method: "POST",
+        body: JSON.stringify({ newPassword: resetPassword })
+      });
+      setFeedback(`Senha de ${resetFor.name} redefinida. Passe a nova senha para o agente.`);
+      setResetFor(null);
+      setResetPassword("");
+    } catch (err) {
+      setError(err.message || "Nao foi possivel redefinir a senha.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="users-panel">
+      <section className="analysis-card">
+        <header>
+          <h3>Cadastrar agente</h3>
+          <span>O agente acessa o painel com o e-mail e a senha definidos aqui</span>
+        </header>
+        <form className="agent-form" onSubmit={handleCreate}>
+          <label>
+            Nome
+            <input
+              value={draft.name}
+              onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
+              placeholder="Nome completo"
+              required
+            />
+          </label>
+          <label>
+            CPF
+            <input
+              value={draft.cpf}
+              onChange={(event) => setDraft((current) => ({ ...current, cpf: event.target.value }))}
+              placeholder="000.000.000-00"
+              inputMode="numeric"
+              required
+            />
+          </label>
+          <label>
+            E-mail
+            <input
+              type="email"
+              value={draft.email}
+              onChange={(event) => setDraft((current) => ({ ...current, email: event.target.value }))}
+              placeholder="agente@bc.sc.gov.br"
+              required
+            />
+          </label>
+          <label>
+            Senha inicial
+            <input
+              type="text"
+              value={draft.password}
+              onChange={(event) => setDraft((current) => ({ ...current, password: event.target.value }))}
+              placeholder="Minimo 8 caracteres"
+              minLength={8}
+              required
+            />
+          </label>
+          <div className="agent-form-actions">
+            <button type="submit" className="primary-action" disabled={saving}>
+              {saving ? "Salvando..." : "Cadastrar agente"}
+            </button>
+          </div>
+        </form>
+        <p className="muted-text">
+          A senha aparece em texto para voce poder repassar ao agente. Ele pode troca-la depois em Trocar senha.
+        </p>
+      </section>
+
+      {error && <div className="inline-warning compact">{error}</div>}
+      {feedback && <div className="inline-success compact">{feedback}</div>}
+
+      <section className="analysis-card">
+        <header>
+          <h3>Acessos ativos</h3>
+          <span>{users.length} usuario(s)</span>
+        </header>
+        {loading ? (
+          <p className="muted-text">Carregando usuarios...</p>
+        ) : (
+          <div className="user-list">
+            {users.map((user) => (
+              <article className={`user-row${user.isActive ? "" : " inactive"}`} key={user.id}>
+                <div className="user-identity">
+                  <strong>{user.name}</strong>
+                  <small>{user.email || "sem e-mail"}</small>
+                  <small>{user.cpf ? formatCpf(user.cpf) : "sem CPF"}</small>
+                </div>
+                <div className="user-tags">
+                  <span className={`badge ${user.role === "admin" ? "critica" : "media"}`}>
+                    {user.role === "admin" ? "Administrador" : "Agente"}
+                  </span>
+                  {!user.isActive && <span className="badge">Desativado</span>}
+                  {user.id === currentUserId && <span className="badge">Voce</span>}
+                </div>
+                <div className="user-actions">
+                  <button type="button" className="secondary-action" onClick={() => { setResetFor(user); setResetPassword(""); }}>
+                    <UserCog size={14} />
+                    Redefinir senha
+                  </button>
+                  {user.id !== currentUserId && (
+                    <button type="button" className="secondary-action danger" onClick={() => handleToggleActive(user)}>
+                      {user.isActive ? "Desativar" : "Reativar"}
+                    </button>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {resetFor && (
+        <div className="incident-detail-overlay" role="dialog" aria-modal="true" aria-label="Redefinir senha">
+          <form className="incident-detail-modal reset-password-modal" onSubmit={handleResetPassword}>
+            <header>
+              <div>
+                <span className="eyebrow">Controle de acesso</span>
+                <h2>Redefinir senha de {resetFor.name}</h2>
+              </div>
+              <button type="button" className="icon-action" onClick={() => setResetFor(null)} title="Fechar">
+                <X size={16} />
+              </button>
+            </header>
+            <p className="muted-text">
+              Nao e preciso saber a senha atual. Defina uma nova e repasse ao agente, que pode troca-la depois.
+            </p>
+            <label className="agent-form-field">
+              Nova senha
+              <input
+                type="text"
+                value={resetPassword}
+                onChange={(event) => setResetPassword(event.target.value)}
+                placeholder="Minimo 8 caracteres"
+                minLength={8}
+                required
+              />
+            </label>
+            <footer className="incident-detail-actions">
+              <button type="submit" className="primary-action" disabled={saving}>
+                {saving ? "Salvando..." : "Redefinir senha"}
+              </button>
+              <button type="button" className="secondary-action" onClick={() => setResetFor(null)}>
+                Cancelar
+              </button>
+            </footer>
+          </form>
         </div>
       )}
     </section>
@@ -1253,9 +1668,9 @@ function WeatherAnalysisPanel() {
         ) : weather.inmetAlerts?.alerts?.length ? (
           <div className="inmet-alert-list">
             {weather.inmetAlerts.alerts.map((alert) => (
-              <article className={`inmet-alert ${alert.level}`} key={`${alert.id}-${alert.scope}`}>
+              <article className={`inmet-alert ${alert.level}${alert.affectsCity ? "" : " regional"}`} key={`${alert.id}-${alert.scope}`}>
                 <div>
-                  <span>{alert.scope}</span>
+                  <span>{alert.affectsCity ? alert.scope : `${alert.scope} - nao inclui Balneario Camboriu`}</span>
                   <strong>{alert.title}</strong>
                   <small>{alert.severity} - {alert.startsAt} ate {alert.endsAt}</small>
                 </div>
@@ -2495,7 +2910,7 @@ function ClimateOccurrenceMapPanel({ standalone = false } = {}) {
   );
 }
 
-function Dashboard({ username, onSessionExpired }) {
+function Dashboard({ currentUser, username, onSessionExpired }) {
   const [incidents, setIncidents] = useState([]);
   const [messages, setMessages] = useState([]);
   const [activeId, setActiveId] = useState(null);
@@ -2696,7 +3111,8 @@ function Dashboard({ username, onSessionExpired }) {
       <SideMenu
         activePage={activePage}
         onNavigate={setActivePage}
-        username={username}
+        username={currentUser?.name || username}
+        isAdmin={currentUser?.role === "admin"}
         onLogout={handleLogout}
       />
 
@@ -2739,6 +3155,12 @@ function Dashboard({ username, onSessionExpired }) {
           <CamerasBCPanel />
         ) : activePage === "avisos" ? (
           <NoticesPanel />
+        ) : activePage === "usuarios" ? (
+          currentUser?.role === "admin" ? (
+            <UsersPanel currentUserId={currentUser.id} />
+          ) : (
+            <p className="muted-text">Apenas administradores podem gerenciar usuarios.</p>
+          )
         ) : (
           <WeatherAnalysisPanel />
         )}
@@ -2772,7 +3194,8 @@ function StandaloneRiskMap({ username, onSessionExpired }) {
 
 function App() {
   const [authStatus, setAuthStatus] = useState("checking");
-  const [username, setUsername] = useState(null);
+  const [currentUser, setCurrentUser] = useState(null);
+  const username = currentUser?.username ?? null;
   const pathname = window.location.pathname;
   const isCitizenOccurrenceRoute = ["/ocorrencia", "/area-risco"].some((route) => pathname.endsWith(route));
   const isStandaloneRiskMapRoute = pathname.endsWith("/mapa-risco");
@@ -2783,19 +3206,19 @@ function App() {
     }
     request("/api/auth/me")
       .then((data) => {
-        setUsername(data.username);
+        setCurrentUser(data);
         setAuthStatus("authenticated");
       })
       .catch(() => setAuthStatus("anonymous"));
   }, [isCitizenOccurrenceRoute]);
 
-  function handleLoginSuccess(name) {
-    setUsername(name);
+  function handleLoginSuccess(user) {
+    setCurrentUser(user);
     setAuthStatus("authenticated");
   }
 
   function handleSessionExpired() {
-    setUsername(null);
+    setCurrentUser(null);
     setAuthStatus("anonymous");
   }
 
@@ -2819,7 +3242,7 @@ function App() {
     return <StandaloneRiskMap username={username} onSessionExpired={handleSessionExpired} />;
   }
 
-  return <Dashboard username={username} onSessionExpired={handleSessionExpired} />;
+  return <Dashboard currentUser={currentUser} username={username} onSessionExpired={handleSessionExpired} />;
 }
 
 createRoot(document.getElementById("root")).render(<App />);
